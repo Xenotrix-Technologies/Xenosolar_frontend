@@ -1,0 +1,185 @@
+import 'package:flutter/material.dart';
+import 'package:google_fonts/google_fonts.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:xeno_crm_flutter/constants/app_colors.dart';
+import 'package:xeno_crm_flutter/constants/app_styles.dart';
+import 'package:xeno_crm_flutter/application/settings/settings_form_bloc.dart';
+import 'package:xeno_crm_flutter/presentation/settings/widgets/add_checklist_type.dart';
+
+class CheckListContent extends StatefulWidget {
+  const CheckListContent({super.key});
+
+  @override
+  State<CheckListContent> createState() => _CheckListContentState();
+}
+
+class _CheckListContentState extends State<CheckListContent> {
+  @override
+  void initState() {
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      final settingsProvider =
+          context.read<SettingsFormBloc>();
+
+      settingsProvider.searchCheckList('', context);
+      settingsProvider.searchCheckListController.clear();
+    });
+    super.initState();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    const double minContentWidth = 800.0;
+    final settingsProvider = context.watch<SettingsFormBloc>();
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        return SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: SizedBox(
+            width: AppStyles.isWebScreen(context)
+                ? constraints.maxWidth < minContentWidth
+                    ? minContentWidth
+                    : constraints.maxWidth
+                : MediaQuery.of(context).size.width - 30,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+
+                Container(
+                  decoration: BoxDecoration(
+                    color: AppColors.surfaceGrey,
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                  child: Column(
+                    children: [
+                      ListView.separated(
+                        separatorBuilder: (context, index) {
+                          return const SizedBox(
+                            height: 12,
+                          );
+                        },
+                        shrinkWrap: true,
+                        physics: const ClampingScrollPhysics(),
+                        itemCount: settingsProvider.checkListType.length,
+                        itemBuilder: (context, index) {
+                          return Container(
+                            height: 40,
+                            decoration: BoxDecoration(
+                              color: AppColors.whiteColor,
+                            ),
+                            child: Padding(
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 16),
+                              child: Row(
+                                children: [
+                                  Container(
+                                    height: 22,
+                                    decoration: BoxDecoration(
+                                        color: AppColors.surfaceGrey,
+                                        borderRadius:
+                                            BorderRadius.circular(4)),
+                                    child: Center(
+                                      child: Padding(
+                                        padding: const EdgeInsets.only(
+                                            left: 8, right: 8),
+                                        child: Text(
+                                          settingsProvider.checkListType[index]
+                                              .checklistTypeName,
+                                          style: GoogleFonts.plusJakartaSans(
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.w500,
+                                              color: AppColors.ink),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                  const Spacer(),
+                                  if (settingsProvider.menuIsEditMap[22] == 1)
+                                    TextButton(
+                                        onPressed: () {
+                                          showDialog(
+                                            barrierDismissible: false,
+                                            context: context,
+                                            builder: (BuildContext context) {
+                                              return AddCheckList(
+                                                editId: settingsProvider
+                                                    .checkListType[index]
+                                                    .checklistTypeId
+                                                    .toString(),
+                                                status: settingsProvider
+                                                    .checkListType[index]
+                                                    .checklistTypeName,
+                                                isEdit: true,
+                                              );
+                                            },
+                                          );
+                                        },
+                                        child: Text(
+                                          'Edit',
+                                          style: GoogleFonts.plusJakartaSans(
+                                              fontSize: 14,
+                                              fontWeight: FontWeight.w600,
+                                              color: AppColors.primaryBlue),
+                                        )),
+                                  if (settingsProvider.menuIsDeleteMap[22] == 1)
+                                    TextButton(
+                                        onPressed: () {
+                                          showDialog(
+                                            context: context,
+                                            builder: (BuildContext context) {
+                                              return AlertDialog(
+                                                title: const Text(
+                                                    'Confirm Delete'),
+                                                content: const Text(
+                                                    'Are you sure you want to delete?'),
+                                                actions: [
+                                                  TextButton(
+                                                    onPressed: () =>
+                                                        Navigator.pop(context),
+                                                    child: const Text('Cancel'),
+                                                  ),
+                                                  TextButton(
+                                                    onPressed: () async {
+                                                      settingsProvider
+                                                          .deleteCheckList(
+                                                              context,
+                                                              settingsProvider
+                                                                  .checkListType[
+                                                                      index]
+                                                                  .checklistTypeId);
+                                                      Navigator.pop(context);
+                                                    },
+                                                    child: const Text(
+                                                      'Delete',
+                                                      style: TextStyle(
+                                                          color: AppColors.error),
+                                                    ),
+                                                  ),
+                                                ],
+                                              );
+                                            },
+                                          );
+                                        },
+                                        child: Text(
+                                          'Delete',
+                                          style: GoogleFonts.plusJakartaSans(
+                                              fontSize: 14,
+                                              fontWeight: FontWeight.w600,
+                                              color: AppColors.textRed),
+                                        ))
+                                ],
+                              ),
+                            ),
+                          );
+                        },
+                      )
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+}

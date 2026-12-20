@@ -1,0 +1,210 @@
+import 'package:flutter/material.dart';
+import 'package:google_fonts/google_fonts.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:xeno_crm_flutter/constants/app_colors.dart';
+import 'package:xeno_crm_flutter/constants/app_styles.dart';
+import 'package:xeno_crm_flutter/application/settings/settings_form_bloc.dart';
+import 'package:xeno_crm_flutter/presentation/settings/widgets/add_document_type.dart';
+
+class DocumentTypeContent extends StatefulWidget {
+  const DocumentTypeContent({super.key});
+
+  @override
+  State<DocumentTypeContent> createState() => _DocumentTypeContentState();
+}
+
+class _DocumentTypeContentState extends State<DocumentTypeContent> {
+  late SettingsFormBloc settingsProvider;
+
+  @override
+  void initState() {
+    settingsProvider = context.read<SettingsFormBloc>();
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      settingsProvider.searchDocumentType('', context);
+      settingsProvider.searchDocumentTypeController.clear();
+      settingsProvider.setOnAddPressed(_openAddDialog);
+    });
+    super.initState();
+  }
+
+  @override
+  void dispose() {
+    if (settingsProvider.onAddPressed == _openAddDialog) {
+      settingsProvider.setOnAddPressed(null);
+    }
+    super.dispose();
+  }
+
+  void _openAddDialog() {
+    showDialog(
+      barrierDismissible: false,
+      context: context,
+      builder: (BuildContext context) {
+        return const AddDocumentType(
+          editId: '0',
+          isEdit: false,
+          status: '',
+        );
+      },
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isWeb = AppStyles.isWebScreen(context);
+    const double minContentWidth = 800.0;
+    final settingsProvider = context.watch<SettingsFormBloc>();
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        return SingleChildScrollView(
+          child: SizedBox(
+            width: isWeb
+                ? (constraints.maxWidth < minContentWidth
+                    ? minContentWidth
+                    : constraints.maxWidth)
+                : constraints.maxWidth,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                // The List
+                Container(
+                  width: double.infinity,
+                  decoration: BoxDecoration(
+                    color: AppColors.surfaceLight,
+                    borderRadius: BorderRadius.circular(4),
+                    boxShadow: [
+                      BoxShadow(
+                        color: AppColors.ink.withValues(alpha: 0.03),
+                        blurRadius: 10,
+                        offset: const Offset(0, 4),
+                      ),
+                    ],
+                  ),
+                  child: ListView.separated(
+                    padding: EdgeInsets.zero,
+                    shrinkWrap: true,
+                    physics: const NeverScrollableScrollPhysics(),
+                    itemCount: settingsProvider.documentType.length,
+                    separatorBuilder: (context, index) => Divider(
+                      height: 1,
+                      thickness: 1,
+                      color: AppColors.surfaceSubtle!,
+                    ),
+                    itemBuilder: (context, index) {
+                      final doc = settingsProvider.documentType[index];
+                      return Padding(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 16, vertical: 10),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.center,
+                          children: [
+                            Expanded(
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 10, vertical: 4),
+                                decoration: BoxDecoration(
+                                    color: AppColors.surfaceGrey,
+                                    borderRadius: BorderRadius.circular(4)),
+                                child: Text(
+                                  doc.documentTypeName,
+                                  style: GoogleFonts.plusJakartaSans(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w500,
+                                      color: AppColors.ink),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            _buildActionButtons(
+                                context, settingsProvider, index),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+                ),
+                const SizedBox(height: 20),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildActionButtons(
+      BuildContext context, SettingsFormBloc settingsProvider, int index) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (settingsProvider.menuIsEditMap[23] == 1)
+          IconButton(
+            onPressed: () {
+              showDialog(
+                barrierDismissible: false,
+                context: context,
+                builder: (BuildContext context) {
+                  return AddDocumentType(
+                    editId: settingsProvider.documentType[index].documentTypeId
+                        .toString(),
+                    status:
+                        settingsProvider.documentType[index].documentTypeName,
+                    isEdit: true,
+                    isMandatory:
+                        settingsProvider.documentType[index].isMandatory,
+                  );
+                },
+              );
+            },
+            icon: Icon(Icons.edit_outlined,
+                color: AppColors.primaryBlue, size: 20),
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints(),
+            visualDensity: VisualDensity.compact,
+            tooltip: 'Edit',
+          ),
+        const SizedBox(width: 8),
+        if (settingsProvider.menuIsDeleteMap[23] == 1)
+          IconButton(
+            onPressed: () {
+              showDialog(
+                context: context,
+                builder: (BuildContext context) {
+                  return AlertDialog(
+                    title: const Text('Confirm Delete'),
+                    content: const Text('Are you sure you want to delete?'),
+                    actions: [
+                      TextButton(
+                        onPressed: () => Navigator.pop(context),
+                        child: const Text('Cancel'),
+                      ),
+                      TextButton(
+                        onPressed: () async {
+                          settingsProvider.deleteDocumentType(
+                            context,
+                            settingsProvider.documentType[index].documentTypeId,
+                          );
+                          Navigator.pop(context);
+                        },
+                        child: const Text(
+                          'Delete',
+                          style: TextStyle(color: AppColors.error),
+                        ),
+                      ),
+                    ],
+                  );
+                },
+              );
+            },
+            icon:
+                Icon(Icons.delete_outline, color: AppColors.textRed, size: 20),
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints(),
+            visualDensity: VisualDensity.compact,
+            tooltip: 'Delete',
+          ),
+      ],
+    );
+  }
+}

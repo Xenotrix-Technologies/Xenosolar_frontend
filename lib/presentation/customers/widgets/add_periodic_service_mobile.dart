@@ -1,0 +1,709 @@
+import 'package:flutter/material.dart';
+import 'package:xeno_crm_flutter/application/customers/amc_form_bloc.dart';
+import 'package:flutter/services.dart';
+import 'package:google_fonts/google_fonts.dart';
+import 'package:intl/intl.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:xeno_crm_flutter/application/core/dropdown_bloc.dart';
+import 'package:xeno_crm_flutter/application/leads/lead_details_bloc.dart';
+import 'package:xeno_crm_flutter/infrastructure/customers/models/amc_report_model.dart';
+import 'package:xeno_crm_flutter/presentation/widgets/customer/custom_app_bar_widget.dart';
+import 'package:xeno_crm_flutter/presentation/widgets/home/custom_dropdown_widget.dart';
+import 'package:xeno_crm_flutter/presentation/widgets/home/custom_textfield_widget_mobile.dart';
+import 'package:xeno_crm_flutter/constants/extensions.dart';
+
+import '../../../constants/app_colors.dart';
+
+class AddPeriodicServiceMobile extends StatefulWidget {
+  const AddPeriodicServiceMobile(
+      {super.key,
+      required this.isEdit,
+      required this.customerId,
+      this.amcProductNameController,
+      this.amcServiceController,
+      this.amcDescriptionController,
+      this.amcAmountController,
+      this.fromDateController,
+      this.toDateController,
+      required this.amcId,
+      this.amc});
+  final bool isEdit;
+  final String customerId;
+  final String? amcProductNameController;
+  final String? amcServiceController;
+  final String? amcDescriptionController;
+  final String? amcAmountController;
+  final String? fromDateController;
+  final String? toDateController;
+  final String amcId;
+  final AmcReportModeld? amc;
+
+  @override
+  State<AddPeriodicServiceMobile> createState() =>
+      _AddPeriodicServiceMobileState();
+}
+
+class _AddPeriodicServiceMobileState extends State<AddPeriodicServiceMobile> {
+  FocusNode statusNode = FocusNode();
+
+  Future<void> _selectDate(BuildContext context, bool isFromDate,
+      AmcFormBloc provider) async {
+    final DateTime now = DateTime.now();
+    final DateTime? picked = await showDatePicker(
+      context: context,
+      initialDate: now,
+      firstDate: now,
+      lastDate: DateTime(2100),
+      builder: (context, child) {
+        return Theme(
+          data: Theme.of(context).copyWith(
+            colorScheme: ColorScheme.light(
+              primary: AppColors.appViolet,
+              onPrimary: AppColors.surfaceLight,
+              surface: AppColors.surfaceLight,
+              onSurface: AppColors.textBlack,
+            ),
+          ),
+          child: child!,
+        );
+      },
+    );
+
+    if (picked != null) {
+      final formattedDate = DateFormat('dd-MM-yyyy').format(picked);
+      if (isFromDate) {
+        provider.fromDateController.text = formattedDate;
+        // Removed automatic to-date selection
+      } else {
+        // Ensure To date is not before From date
+        final fromDate =
+            DateFormat('dd-MM-yyyy').parse(provider.fromDateController.text);
+        if (picked.isAfter(fromDate)) {
+          provider.toDateController.text = formattedDate;
+        } else {
+          showDialog(
+            context: context,
+            builder: (BuildContext context) {
+              return AlertDialog(
+                title: Text(
+                  'Invalid Date Selection',
+                  style: TextStyle(
+                    color: AppColors.appViolet,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+                content: const Text(
+                  'To date cannot be before From date',
+                  style: TextStyle(
+                    color: AppColors.ink,
+                    fontSize: 16,
+                  ),
+                ),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(4),
+                ),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.pop(context),
+                    child: Text(
+                      'OK',
+                      style: TextStyle(
+                        color: AppColors.appViolet,
+                        fontWeight: FontWeight.bold,
+                        fontSize: 16,
+                      ),
+                    ),
+                  ),
+                ],
+              );
+            },
+          );
+        }
+      }
+    }
+  }
+
+  @override
+  void initState() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final leadDetailsProvider =
+          context.read<LeadDetailsBloc>().state;
+      final customerDetailsProvider =
+          context.read<AmcFormBloc>();
+      final dropDownProvider =
+          context.read<DropDownBloc>().state;
+      customerDetailsProvider.maintenanceDates.clear();
+      context.read<LeadDetailsBloc>().add(FetchLeadDetailsEvent(widget.customerId));
+      if (leadDetailsProvider.leadDetails != null &&
+          leadDetailsProvider.leadDetails != null) {
+        String installationDate =
+            leadDetailsProvider.leadDetails!.entryDate ?? '';
+        customerDetailsProvider.fromDateController.text =
+            installationDate.toDDMMYYYY();
+      }
+      context.read<DropDownBloc>().add(SelectAmcIntervalEvent(0));
+      context.read<DropDownBloc>().add(SelectAmcDurationEvent(0));
+      context.read<DropDownBloc>().add(const LoadAmcDurationsEvent());
+      context.read<DropDownBloc>().add(const LoadAmcIntervalsEvent());
+      customerDetailsProvider.yearInterval = 0;
+      customerDetailsProvider.monthInterval = 0;
+      if (widget.isEdit) {
+        customerDetailsProvider.amcProductNameController.text =
+            widget.amcProductNameController!;
+        customerDetailsProvider.amcServiceController.text =
+            widget.amcServiceController!;
+        customerDetailsProvider.amcDescriptionController.text =
+            widget.amcDescriptionController!;
+        customerDetailsProvider.amcAmountController.text =
+            widget.amcAmountController!;
+        customerDetailsProvider.fromDateController.text =
+            widget.fromDateController!;
+        customerDetailsProvider.toDateController.text =
+            widget.toDateController!;
+        context.read<DropDownBloc>().add(SelectAmcIntervalEvent(widget.amc!.periodIntervalId));
+        context.read<DropDownBloc>().add(SelectAmcDurationEvent(widget.amc!.totalDurationId));
+        customerDetailsProvider.yearInterval = widget.amc!.totalDurationNo;
+        customerDetailsProvider.monthInterval = widget.amc!.periodIntervalNo;
+        customerDetailsProvider.amcTotalDurationController.text =
+            widget.amc!.totalDurationName;
+        customerDetailsProvider.maintenanceDates = widget.amc!.maintenanceDate;
+        super.initState();
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final dropDownProvider = context.watch<DropDownBloc>().state;
+    final customerDetailsProvider =
+        context.watch<AmcFormBloc>();
+
+    return Scaffold(
+      backgroundColor: AppColors.surfaceLight,
+      appBar: CustomAppBarWidget(
+        title: '${widget.isEdit ? 'Edit' : 'Add'} Periodic Service',
+        onLeadingPressed: () {
+          customerDetailsProvider.clearAmcControllers();
+          Navigator.pop(context);
+        },
+        onSavePressed: () async {
+          if (customerDetailsProvider.amcAmountController.text.isNotEmpty &&
+              customerDetailsProvider.amcServiceController.text.isNotEmpty &&
+              customerDetailsProvider
+                  .amcProductNameController.text.isNotEmpty &&
+              customerDetailsProvider.fromDateController.text.isNotEmpty &&
+              customerDetailsProvider.toDateController.text.isNotEmpty) {
+            await customerDetailsProvider.saveAmc(
+              amcId: widget.amcId,
+              toDate: customerDetailsProvider.toDateController.text
+                  .toUniversalYyyyMmDd(),
+              cusId: widget.customerId,
+              amount: customerDetailsProvider.amcAmountController.text,
+              context: context,
+              description:
+                  customerDetailsProvider.amcDescriptionController.text,
+              fromDate: customerDetailsProvider.fromDateController.text
+                  .toUniversalYyyyMmDd(),
+              productName:
+                  customerDetailsProvider.amcProductNameController.text,
+              serviceName: customerDetailsProvider.amcServiceController.text,
+            );
+            Navigator.pop(context);
+            Navigator.pop(context);
+          } else {
+            showDialog(
+              context: context,
+              builder: (BuildContext context) {
+                return AlertDialog(
+                  title: Text(
+                    'Cannot save',
+                    style: TextStyle(
+                      color: AppColors.appViolet,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  content: const Text(
+                    'Missing Details',
+                    style: TextStyle(
+                      color: AppColors.ink,
+                      fontSize: 16,
+                    ),
+                  ),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                  actions: [
+                    TextButton(
+                      onPressed: () {
+                        Navigator.pop(context);
+                      },
+                      child: Text(
+                        'OK',
+                        style: TextStyle(
+                          color: AppColors.appViolet,
+                          fontWeight: FontWeight.bold,
+                          fontSize: 16,
+                        ),
+                      ),
+                    ),
+                  ],
+                );
+              },
+            );
+          }
+        },
+      ),
+      body: SingleChildScrollView(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (widget.isEdit)
+                DropdownButtonFormField<int>(
+                  initialValue: customerDetailsProvider.selectedAMCStatus ?? 1,
+                  items: dropDownProvider.amcStatus
+                      .map((status) => DropdownMenuItem<int>(
+                            value: status.amcStatusId ?? 0,
+                            child: Text(
+                              status.amcStatusName ?? '',
+                              style: const TextStyle(fontSize: 14),
+                            ),
+                          ))
+                      .toList(),
+                  onChanged: (int? newValue) {
+                    if (newValue != null) {
+                      final selectedAmcStatus = dropDownProvider.amcStatus
+                          .firstWhere((task) => task.amcStatusId == newValue);
+                      customerDetailsProvider.updateAMCStatus(
+                          newValue, (selectedAmcStatus.amcStatusName ?? ''));
+                    }
+                  },
+                  style: GoogleFonts.plusJakartaSans(
+                    fontSize: 14, // Custom font size
+                    fontWeight: FontWeight.w600, // Custom font weight
+                    color:
+                        AppColors.textBlack, // Custom color for selected item
+                  ),
+                  decoration: InputDecoration(
+                    label: RichText(
+                      text: TextSpan(
+                        text: 'Choose Status',
+                        style: GoogleFonts.plusJakartaSans(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w500,
+                          color: AppColors.textGrey3,
+                        ),
+                        children: const <TextSpan>[
+                          TextSpan(
+                            text: ' *', // The asterisk part
+                            style: TextStyle(
+                                color: AppColors.error), // Red color for asterisk
+                          ),
+                        ],
+                      ),
+                    ),
+                    floatingLabelBehavior:
+                        FloatingLabelBehavior.auto, // Always show the label
+                    floatingLabelStyle: GoogleFonts.plusJakartaSans(
+                      fontSize: 16, // Slightly smaller size for floating label
+                      fontWeight: FontWeight.w500,
+                      color: AppColors.textGrey1, // Color for floating label
+                    ),
+                    labelStyle: GoogleFonts.plusJakartaSans(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w500,
+                      color: AppColors.textGrey3,
+                    ),
+                    border: OutlineInputBorder(
+                      borderRadius:
+                          BorderRadius.circular(4), // Rounded corners
+                      borderSide: BorderSide(
+                        color: AppColors.textGrey2, // Border color
+                        width: 1, // Border width
+                      ),
+                    ),
+                    focusedBorder: OutlineInputBorder(
+                      borderRadius:
+                          BorderRadius.circular(4), // Rounded corners
+                      borderSide: BorderSide(
+                        color: AppColors.textGrey2, // Border color
+                        width: 1, // Border width
+                      ),
+                    ),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius:
+                          BorderRadius.circular(4), // Rounded corners
+                      borderSide: BorderSide(
+                        color: AppColors.textGrey2, // Border color
+                        width: 1, // Border width
+                      ),
+                    ),
+                    contentPadding: const EdgeInsets.symmetric(
+                        vertical: 18, horizontal: 12),
+                  ),
+                  isDense: true,
+                  iconSize: 18,
+                ),
+              // CustomAutocomplete<AMCStatusModel>(
+              //   focusNode: statusNode,
+              //   showOptionsOnTap: true,
+              //   maxHeight: 300,
+              //   optionsViewOpenDirection: OptionsViewOpenDirection.down,
+              //   items: dropDownProvider.amcStatus,
+              //   displayStringFunction: (model) => model.amcStatusName ?? '',
+              //   defaultText: customerDetailsProvider.statusController.text,
+              //   labelText: 'Status',
+              //   controller: customerDetailsProvider.statusController,
+              //   onSelected: (AMCStatusModel selectedStatus) {
+              //     setState(() {
+              //       final selectedAmcStatus = dropDownProvider.amcStatus
+              //           .firstWhere((task) =>
+              //               task.amcStatusId == selectedStatus.amcStatusId);
+              //       customerDetailsProvider.updateAMCStatus(
+              //           selectedStatus.amcStatusId,
+              //           (selectedAmcStatus.amcStatusName ?? ''));
+              //       customerDetailsProvider.statusController.text =
+              //           selectedStatus.amcStatusName ?? '';
+              //     });
+              //   },
+              //   onChanged: (value) {},
+              // ),
+              const SizedBox(height: 16.0),
+              CustomTextfieldWidgetMobile(
+                focusNode: FocusNode(),
+                readOnly: false,
+                controller: customerDetailsProvider.amcProductNameController,
+                labelText: 'Product Name *',
+              ),
+              const SizedBox(height: 16.0),
+              CustomTextfieldWidgetMobile(
+                focusNode: FocusNode(),
+                readOnly: false,
+                controller: customerDetailsProvider.amcServiceController,
+                labelText: 'Service *',
+              ),
+              const SizedBox(height: 16.0),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      style: GoogleFonts.plusJakartaSans(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.textBlack,
+                      ),
+                      controller: customerDetailsProvider.fromDateController,
+                      readOnly: true,
+                      onTap: () async {
+                        await _selectDate(
+                            context, true, customerDetailsProvider);
+                        String installationDate =
+                            (customerDetailsProvider.fromDateController.text)
+                                .toyyyymmdd();
+
+                        customerDetailsProvider.calculateMaintenanceDates(
+                          monthInterval: customerDetailsProvider.monthInterval,
+                          context: context,
+                          installationDate: installationDate,
+                          totalDuration: customerDetailsProvider.yearInterval,
+                        );
+                      },
+                      decoration: InputDecoration(
+                        label: RichText(
+                          text: TextSpan(
+                            text: 'Installation Date *'.replaceAll('*', ''),
+                            style: GoogleFonts.plusJakartaSans(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w500,
+                              color: AppColors.textGrey3,
+                            ),
+                            children: const <TextSpan>[
+                              TextSpan(
+                                text: ' *',
+                                style: TextStyle(color: AppColors.error),
+                              ),
+                            ],
+                          ),
+                        ),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(4),
+                          borderSide: BorderSide(
+                            color: AppColors.textGrey2,
+                            width: 1,
+                          ),
+                        ),
+                        focusedBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(4),
+                          borderSide: BorderSide(
+                            color: AppColors.textGrey2,
+                            width: 1,
+                          ),
+                        ),
+                        enabledBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(4),
+                          borderSide: BorderSide(
+                            color: AppColors.textGrey2,
+                            width: 1,
+                          ),
+                        ),
+                        hintStyle: GoogleFonts.plusJakartaSans(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w500,
+                          color: AppColors.textGrey3,
+                        ),
+                        suffixIcon: const Icon(Icons.calendar_month),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Expanded(
+                    child: CommonDropdown<int>(
+                        hintText: 'Periodic Interval',
+                        items: dropDownProvider.amcInterval
+                            .map((status) => DropdownItem<int>(
+                                  id: status.intervalsId ?? 0,
+                                  name: status.intervalsName ?? '',
+                                  no: status.intervalsNo ?? 0,
+                                ))
+                            .toList(),
+                        controller:
+                            customerDetailsProvider.amcPeriodIntervalController,
+                        onItemSelected: (selectedId) {
+                          context.read<DropDownBloc>().add(SelectAmcIntervalEvent(selectedId));
+
+                          final selectedItem =
+                              dropDownProvider.amcInterval.firstWhere(
+                            (status) => status.intervalsId == selectedId,
+                          );
+
+                          customerDetailsProvider.amcPeriodIntervalController
+                              .text = selectedItem.intervalsName ?? '';
+
+                          String installationDate =
+                              (customerDetailsProvider.fromDateController.text)
+                                  .toyyyymmdd();
+
+                          customerDetailsProvider.monthInterval =
+                              selectedItem.intervalsNo ?? 0;
+
+                          customerDetailsProvider.calculateMaintenanceDates(
+                            monthInterval:
+                                customerDetailsProvider.monthInterval,
+                            context: context,
+                            installationDate: installationDate,
+                            totalDuration: customerDetailsProvider.yearInterval,
+                          );
+                        },
+                        selectedValue: dropDownProvider.amcPeriodIntervalId),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: CommonDropdown<int>(
+                      hintText: 'Select Total Duration',
+                      items: dropDownProvider.amcDuration
+                          .map((status) => DropdownItem<int>(
+                                id: status.durationId ?? 0,
+                                name: status.durationName ?? '',
+                                no: status.durationNo ?? 0,
+                              ))
+                          .toList(),
+                      controller:
+                          customerDetailsProvider.amcTotalDurationController,
+                      onItemSelected: (selectedId) {
+                        context.read<DropDownBloc>().add(SelectAmcDurationEvent(selectedId));
+
+                        final selectedItem =
+                            dropDownProvider.amcDuration.firstWhere(
+                          (status) => status.durationId == selectedId,
+                        );
+
+                        customerDetailsProvider.amcTotalDurationController
+                            .text = selectedItem.durationName ?? '';
+
+                        String installationDate =
+                            (customerDetailsProvider.fromDateController.text)
+                                .toyyyymmdd();
+
+                        customerDetailsProvider.yearInterval =
+                            selectedItem.durationNo ?? 0;
+
+                        customerDetailsProvider.calculateMaintenanceDates(
+                          monthInterval: customerDetailsProvider.monthInterval,
+                          context: context,
+                          installationDate: installationDate,
+                          totalDuration: customerDetailsProvider.yearInterval,
+                        );
+                      },
+                      selectedValue: dropDownProvider.amcTotalDurationId,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      style: GoogleFonts.plusJakartaSans(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.textBlack,
+                      ),
+                      controller: customerDetailsProvider.toDateController,
+                      readOnly: true,
+                      decoration: InputDecoration(
+                        label: RichText(
+                          text: TextSpan(
+                            text: 'Expiry Date *',
+                            style: GoogleFonts.plusJakartaSans(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w500,
+                              color: AppColors.textGrey3,
+                            ),
+                          ),
+                        ),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(4),
+                          borderSide: BorderSide(
+                            color: AppColors.textGrey2,
+                            width: 1,
+                          ),
+                        ),
+                        focusedBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(4),
+                          borderSide: BorderSide(
+                            color: AppColors.textGrey2,
+                            width: 1,
+                          ),
+                        ),
+                        enabledBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(4),
+                          borderSide: BorderSide(
+                            color: AppColors.textGrey2,
+                            width: 1,
+                          ),
+                        ),
+                        hintStyle: GoogleFonts.plusJakartaSans(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w500,
+                          color: AppColors.textGrey3,
+                        ),
+                        suffixIcon: const Icon(Icons.calendar_month),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 16.0),
+              CustomTextfieldWidgetMobile(
+                focusNode: FocusNode(),
+                readOnly: false,
+                controller: customerDetailsProvider.amcAmountController,
+                labelText: 'Amount *',
+                keyBoardType: TextInputType.number,
+                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+              ),
+              const SizedBox(height: 16.0),
+              CustomTextfieldWidgetMobile(
+                focusNode: FocusNode(),
+                readOnly: false,
+                controller: customerDetailsProvider.amcDescriptionController,
+                labelText: 'Description',
+                keyBoardType: TextInputType.multiline,
+                minLines: 3,
+                maxLines: 5,
+              ),
+              if (customerDetailsProvider.maintenanceDates.isNotEmpty)
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const SizedBox(height: 16.0),
+                    Text(
+                      'Service Periods:',
+                      style: GoogleFonts.plusJakartaSans(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.textBlack,
+                      ),
+                    ),
+                    const SizedBox(height: 8.0),
+                    if (customerDetailsProvider.maintenanceDates.length > 1)
+                      Container(
+                        padding: const EdgeInsets.all(12.0),
+                        decoration: BoxDecoration(
+                          color: AppColors.surfaceSubtle, // Light background
+                          borderRadius: BorderRadius.circular(8.0),
+                        ),
+                        child: ListView.builder(
+                          shrinkWrap: true,
+                          physics: const NeverScrollableScrollPhysics(),
+                          itemCount:
+                              customerDetailsProvider.maintenanceDates.length -
+                                  1,
+                          itemBuilder: (context, index) {
+                            final dateString = customerDetailsProvider
+                                .maintenanceDates[index + 1];
+
+                            return Container(
+                              margin: const EdgeInsets.only(bottom: 8.0),
+                              padding: const EdgeInsets.symmetric(
+                                  vertical: 12.0, horizontal: 12.0),
+                              decoration: BoxDecoration(
+                                color: AppColors.surfaceLight,
+                                borderRadius: BorderRadius.circular(8.0),
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: AppColors.greyMid.withValues(alpha: 0.2),
+                                    blurRadius: 4,
+                                    spreadRadius: 1,
+                                  ),
+                                ],
+                              ),
+                              child: Row(
+                                children: [
+                                  Icon(Icons.event,
+                                      color: AppColors.primaryBlue, size: 18),
+                                  const SizedBox(width: 8.0),
+                                  Expanded(
+                                    child: Text(
+                                      dateString.date
+                                          .toString()
+                                          .toDayMonthYearFormat(),
+                                      style: GoogleFonts.plusJakartaSans(
+                                        fontSize: 14,
+                                        fontWeight: FontWeight.w500,
+                                        color: AppColors.primaryBlue,
+                                      ),
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            );
+                          },
+                        ),
+                      )
+                    else
+                      Text(
+                        'No Service Period available.',
+                        style: GoogleFonts.plusJakartaSans(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w500,
+                          color: AppColors.greyMid,
+                        ),
+                      ),
+                  ],
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

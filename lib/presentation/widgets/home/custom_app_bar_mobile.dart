@@ -1,0 +1,391 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:google_fonts/google_fonts.dart';
+import 'package:xeno_crm_flutter/application/shell/sidebar_provider.dart';
+import 'package:xeno_crm_flutter/constants/app_colors.dart';
+
+class CustomAppBar extends ConsumerStatefulWidget
+    implements PreferredSizeWidget {
+  final String? title;
+  final Widget? customTitle;
+  final Widget? leadingWidget;
+  final bool showFilterIcon;
+
+  final TextStyle? titleStyle;
+  final double? leadingWidth;
+  final EdgeInsetsGeometry? leadingPadding;
+  final double leadingIconSize;
+  final Color? backgroundColor;
+  final Color? iconColor;
+  final double appBarElevation;
+  final double searchIconSize;
+  final double filterIconSize;
+  final EdgeInsetsGeometry actionsPadding;
+
+  final Function(String) onSearch;
+  final Function(String)? onChanged;
+  final double height;
+  final TextEditingController? searchController;
+  final void Function()? onFilterTap;
+  final void Function()? onClearTap;
+  final void Function()? onSearchTap;
+  final void Function()? onExcelTap;
+  final void Function()? onPdfTap;
+  final void Function(int)? onSortTap;
+  final bool showSort;
+
+  final String searchHintText;
+  final TextStyle? searchHintStyle;
+  final TextStyle? searchTextStyle;
+  final InputDecoration? searchDecoration;
+  final bool showSearch;
+  final bool showExcel;
+  final bool showPdf;
+  final void Function()? onOrderTap;
+  final String? sortOrder;
+  final bool showOrder;
+  final bool showTransfer;
+  final void Function()? onTransferTap;
+
+  final bool showLogo;
+  final bool showUserName;
+  final bool showAddIcon;
+  final void Function()? onAddTap;
+
+  const CustomAppBar({
+    super.key,
+    this.title,
+    this.customTitle,
+    this.leadingWidget,
+    required this.onSearch,
+    this.onChanged,
+    this.searchController,
+    this.height = kToolbarHeight,
+    this.onFilterTap,
+    this.onClearTap,
+    this.showFilterIcon = true,
+    this.onSearchTap,
+    this.onExcelTap,
+    this.onPdfTap,
+    this.showLogo = true,
+    this.showUserName = true,
+    this.showAddIcon = false,
+    this.onAddTap,
+    this.titleStyle,
+    this.leadingWidth = 56,
+    this.leadingPadding = const EdgeInsets.only(left: 8),
+    this.leadingIconSize = 24,
+    this.backgroundColor,
+    this.iconColor,
+    this.appBarElevation = 0,
+    this.searchIconSize = 24,
+    this.filterIconSize = 24,
+    this.actionsPadding = const EdgeInsets.only(right: 8),
+    this.searchHintText = 'Search...',
+    this.searchHintStyle,
+    this.searchTextStyle,
+    this.searchDecoration,
+    this.showSearch = true,
+    this.showExcel = false,
+    this.showPdf = false,
+    this.showTransfer = false,
+    this.onTransferTap,
+    this.onSortTap,
+    this.onOrderTap,
+    this.sortOrder,
+    this.showOrder = false,
+    this.showSort = false,
+  }) : assert(title != null || customTitle != null,
+            'Either title or customTitle must be provided');
+
+  @override
+  Size get preferredSize => Size.fromHeight(height);
+
+  @override
+  ConsumerState<CustomAppBar> createState() => _CustomAppBarState();
+}
+
+class _CustomAppBarState extends ConsumerState<CustomAppBar> {
+  final FocusNode _searchFocus = FocusNode();
+
+  @override
+  void dispose() {
+    _searchFocus.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final searchState = ref.watch(sidebarProvider);
+
+    if (searchState.isSearching) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && !_searchFocus.hasFocus) {
+          _searchFocus.requestFocus();
+        }
+      });
+    }
+
+    return AppBar(
+      surfaceTintColor: AppColors.scaffoldColor,
+      backgroundColor: widget.backgroundColor ?? AppColors.whiteColor,
+      elevation: widget.appBarElevation,
+      leadingWidth: widget.leadingWidth,
+      leading: widget.leadingWidget ?? _defaultLeading(context),
+      title: searchState.isSearching
+          ? _buildSearchField(searchState)
+          : widget.customTitle ?? _defaultTitle(),
+      actions: _buildActions(
+          searchState,
+          widget.onFilterTap,
+          widget.onClearTap,
+          widget.onSearchTap,
+          widget.onExcelTap,
+          widget.onPdfTap,
+          widget.onSortTap,
+          widget.onOrderTap,
+          widget.sortOrder),
+    );
+  }
+
+  Widget _defaultLeading(BuildContext context) {
+    return Padding(
+      padding: widget.leadingPadding ?? EdgeInsets.zero,
+      child: IconButton(
+        icon: Container(
+          padding: const EdgeInsets.all(8),
+          decoration: BoxDecoration(
+            color: AppColors.secondaryBlue.withValues(alpha: 0.1),
+            borderRadius: BorderRadius.circular(4),
+          ),
+          child: Icon(
+            Icons.sort,
+            size: 20,
+            color: widget.iconColor ?? AppColors.textBlue800,
+          ),
+        ),
+        onPressed: () {
+          Scaffold.of(context).openDrawer();
+        },
+      ),
+    );
+  }
+
+  Widget _defaultTitle() {
+    return Text(
+      widget.title!,
+      overflow: TextOverflow.ellipsis,
+      style: widget.titleStyle ??
+          const TextStyle(
+            fontSize: 20,
+            fontWeight: FontWeight.bold,
+          ),
+    );
+  }
+
+  Widget _buildSearchField(SidebarState searchState) {
+    return Container(
+      height: 38,
+      decoration: BoxDecoration(
+        color: AppColors.surfaceLight,
+        borderRadius: BorderRadius.circular(4),
+        border: Border.all(color: AppColors.surfaceSubtle, width: 1.0),
+        boxShadow: [
+          BoxShadow(
+            color: AppColors.ink.withValues(alpha: 0.02),
+            blurRadius: 4,
+            offset: const Offset(0, 2),
+          ),
+        ],
+      ),
+      child: TextField(
+        controller: widget.searchController,
+        focusNode: _searchFocus,
+        textAlignVertical: TextAlignVertical.center,
+        onTap: () {
+          Future.microtask(() {
+            if (widget.searchController != null &&
+                widget.searchController!.text.isNotEmpty &&
+                widget.searchController!.selection.baseOffset == 0 &&
+                widget.searchController!.selection.extentOffset ==
+                    widget.searchController!.text.length) {
+              widget.searchController!.selection = TextSelection.collapsed(
+                  offset: widget.searchController!.text.length);
+            }
+          });
+        },
+        decoration: widget.searchDecoration ??
+            InputDecoration(
+              hintText: widget.searchHintText,
+              border: InputBorder.none,
+              isDense: true,
+              contentPadding:
+                  const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+              hintStyle: widget.searchHintStyle ??
+                  GoogleFonts.plusJakartaSans(
+                    color: AppColors.greyMid,
+                    fontSize: 13,
+                  ),
+              suffixIcon: widget.onFilterTap != null
+                  ? IconButton(
+                      icon: Icon(
+                        Icons.filter_list,
+                        color: widget.iconColor ?? AppColors.ink,
+                        size: widget.filterIconSize,
+                      ),
+                      onPressed: widget.onFilterTap,
+                    )
+                  : null,
+            ),
+        style: widget.searchTextStyle ??
+            const TextStyle(color: AppColors.ink, fontSize: 13),
+        textInputAction: TextInputAction.search,
+        onChanged: (query) {
+          if (widget.onChanged != null) {
+            widget.onChanged!(query);
+          }
+        },
+        onSubmitted: widget.onSearch,
+      ),
+    );
+  }
+
+  List<Widget> _buildActions(
+      SidebarState searchState,
+      void Function()? onFilterTap,
+      void Function()? onClear,
+      void Function()? onSearchTap,
+      void Function()? onExcelTap,
+      void Function()? onPdfTap,
+      void Function(int)? onSortTap,
+      void Function()? onOrderTap,
+      String? sortOrder) {
+    if (searchState.isSearching) {
+      return [
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8.0),
+          child: IconButton(
+            icon: Icon(
+              Icons.clear,
+              color: widget.iconColor,
+              size: widget.searchIconSize,
+            ),
+            onPressed: onClear,
+          ),
+        ),
+      ];
+    }
+
+    return [
+      Padding(
+        padding: widget.actionsPadding,
+        child: Row(
+          children: [
+            if (widget.showFilterIcon &&
+                onFilterTap != null &&
+                !widget.showSearch)
+              IconButton(
+                icon: Icon(
+                  Icons.filter_list,
+                  color: widget.iconColor,
+                  size: widget.filterIconSize,
+                ),
+                onPressed: onFilterTap,
+              ),
+            if (widget.showSearch)
+              IconButton(
+                icon: Icon(
+                  Icons.search,
+                  color: widget.iconColor,
+                  size: widget.searchIconSize,
+                ),
+                onPressed: onSearchTap,
+              ),
+            if (widget.showAddIcon && widget.onAddTap != null)
+              Padding(
+                padding: const EdgeInsets.only(left: 4.0, right: 4.0),
+                child: InkWell(
+                  onTap: widget.onAddTap,
+                  borderRadius: BorderRadius.circular(4),
+                  child: Container(
+                    width: 36,
+                    height: 36,
+                    decoration: BoxDecoration(
+                      color: AppColors.secondaryBlue,
+                      borderRadius: BorderRadius.circular(4),
+                      boxShadow: [
+                        BoxShadow(
+                          color: AppColors.secondaryBlue.withValues(alpha: 0.3),
+                          blurRadius: 8,
+                          offset: const Offset(0, 2),
+                        ),
+                      ],
+                    ),
+                    child: const Icon(
+                      Icons.add_rounded,
+                      color: AppColors.surfaceLight,
+                      size: 22,
+                    ),
+                  ),
+                ),
+              ),
+            if (widget.showSort)
+              PopupMenuButton<int>(
+                icon: Icon(
+                  Icons.sort,
+                  color: widget.iconColor,
+                  size: widget.searchIconSize,
+                ),
+                onSelected: onSortTap,
+                itemBuilder: (context) => [
+                  const PopupMenuItem(value: 0, child: Text('Default')),
+                  const PopupMenuItem(value: 1, child: Text('ID No')),
+                  const PopupMenuItem(value: 2, child: Text('Creation Date')),
+                  const PopupMenuItem(value: 3, child: Text('Followup Date')),
+                ],
+              ),
+            if (widget.showOrder && onOrderTap != null)
+              IconButton(
+                icon: Icon(
+                  sortOrder == 'ASC'
+                      ? Icons.arrow_upward
+                      : Icons.arrow_downward,
+                  color: widget.iconColor,
+                  size: widget.searchIconSize,
+                ),
+                onPressed: onOrderTap,
+                tooltip: sortOrder == 'ASC' ? 'Ascending' : 'Descending',
+              ),
+            if (widget.showExcel)
+              IconButton(
+                icon: Icon(
+                  Icons.file_download,
+                  color: widget.iconColor,
+                  size: widget.searchIconSize,
+                ),
+                onPressed: onExcelTap,
+              ),
+            if (widget.showPdf)
+              IconButton(
+                icon: Icon(
+                  Icons.picture_as_pdf,
+                  color: widget.iconColor,
+                  size: widget.searchIconSize,
+                ),
+                onPressed: onPdfTap,
+              ),
+            if (widget.showTransfer)
+              IconButton(
+                icon: Icon(
+                  Icons.compare_arrows,
+                  color: widget.iconColor,
+                  size: widget.searchIconSize,
+                ),
+                onPressed: widget.onTransferTap,
+              ),
+          ],
+        ),
+      ),
+    ];
+  }
+}
