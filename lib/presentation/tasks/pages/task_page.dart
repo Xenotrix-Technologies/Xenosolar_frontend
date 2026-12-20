@@ -1,0 +1,4654 @@
+// Check line 1776
+import 'package:xeno_crm_flutter/presentation/widgets/common/custom_filter_button.dart';
+import 'package:xeno_crm_flutter/application/core/permission_bloc.dart';
+import 'dart:async';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:google_fonts/google_fonts.dart';
+import 'package:go_router/go_router.dart';
+import 'package:intl/intl.dart';
+import 'package:xeno_crm_flutter/application/customers/quotation_form_bloc.dart';
+import 'package:xeno_crm_flutter/application/leads/lead_details_bloc.dart';
+import 'package:xeno_crm_flutter/application/leads/leads_event.dart';
+import 'package:xeno_crm_flutter/application/settings/settings_bloc.dart';
+import 'package:xeno_crm_flutter/di/injection.dart';
+import 'package:xeno_crm_flutter/domain/core/entities/dropdown_entities.dart';
+import 'package:xeno_crm_flutter/domain/core/repositories/dropdown_repository.dart';
+import 'package:xeno_crm_flutter/presentation/process_flow/widgets/process_flow_dialog.dart';
+import 'package:xeno_crm_flutter/presentation/forms/widgets/custom_form_filler_view.dart';
+import 'package:xeno_crm_flutter/presentation/customers/widgets/add_quotation.dart';
+import 'package:xeno_crm_flutter/presentation/customers/widgets/upload_image.dart';
+import 'package:xeno_crm_flutter/presentation/widgets/home/confirmation_dialog_widget.dart';
+import 'package:xeno_crm_flutter/presentation/widgets/home/custom_app_bar_mobile.dart';
+import 'package:xeno_crm_flutter/presentation/widgets/home/custom_field_section_widget.dart';
+import 'package:xeno_crm_flutter/presentation/widgets/home/custom_text_widget.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:xeno_crm_flutter/application/customers/task_form_bloc.dart';
+import 'package:xeno_crm_flutter/constants/app_colors.dart' hide StatusUtils;
+import 'package:xeno_crm_flutter/constants/app_styles.dart';
+import 'package:xeno_crm_flutter/application/core/dropdown_bloc.dart';
+import 'package:xeno_crm_flutter/application/tasks/task_page_bloc.dart';
+import 'package:xeno_crm_flutter/infrastructure/tasks/models/task_report_model.dart';
+import 'package:xeno_crm_flutter/application/customers/customer_bloc.dart';
+import 'package:xeno_crm_flutter/application/shell/sidebar_provider.dart';
+
+import 'package:xeno_crm_flutter/presentation/widgets/home/filter_chip_widget.dart';
+import 'package:xeno_crm_flutter/presentation/customers/pages/customer_details_page.dart';
+import 'package:xeno_crm_flutter/presentation/widgets/home/custom_button_widget.dart';
+import 'package:xeno_crm_flutter/presentation/leads/widgets/new_drawer_widget.dart';
+import 'package:xeno_crm_flutter/presentation/shell/widgets/side_drawer_mobile.dart';
+import 'package:xeno_crm_flutter/application/leads/leads_bloc.dart';
+import 'package:xeno_crm_flutter/presentation/widgets/home/table_cell.dart';
+import 'package:xeno_crm_flutter/constants/extensions.dart';
+import 'package:xeno_crm_flutter/presentation/tasks/widgets/task_report_card.dart';
+import 'package:xeno_crm_flutter/presentation/widgets/home/custom_multi_level_dropdown.dart';
+import 'package:xeno_crm_flutter/infrastructure/customers/models/add_task_model.dart';
+import 'package:xeno_crm_flutter/presentation/tasks/widgets/add_task.dart';
+import 'package:xeno_crm_flutter/presentation/tasks/widgets/add_task_mobile.dart';
+import 'package:xeno_crm_flutter/constants/status_utils.dart';
+import 'package:xeno_crm_flutter/application/forms/form_settings_bloc.dart';
+import 'package:xeno_crm_flutter/infrastructure/forms/models/form_model.dart';
+
+class TaskPage extends StatefulWidget {
+  final int? initialStatusFilter;
+  const TaskPage({super.key, this.initialStatusFilter});
+
+  @override
+  State<TaskPage> createState() => _tasksPageReportState();
+}
+
+class _tasksPageReportState extends State<TaskPage> {
+  ScrollController scrollController = ScrollController();
+  TextEditingController searchController = TextEditingController();
+  final FocusNode searchFocusNodeWeb = FocusNode();
+  final FocusNode searchFocusNodeMobile = FocusNode();
+  DropDownState provider = DropDownState();
+  late TaskPageBloc reportsProvider;
+  final ScrollController _scrollController = ScrollController();
+  bool _isLoadingMore = false;
+  late bool _isMobile;
+  Timer? _debounce;
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final customerProvider =
+          context.read<CustomerBloc>();
+      reportsProvider = context.read<TaskPageBloc>();
+      final searchProvider =
+          ProviderScope.containerOf(context, listen: false).read(sidebarProvider.notifier);
+
+      _updateScreenType();
+      _setupScrollListener();
+      reportsProvider.removeStatus();
+      searchProvider.stopSearch();
+
+      customerProvider.add(const ResetCustomerExpansionEvent());
+
+      if (widget.initialStatusFilter != null) {
+        reportsProvider.setStatus(widget.initialStatusFilter!);
+        reportsProvider.setTaskSearchCriteria(
+            '', '', '', widget.initialStatusFilter.toString(), '', '', '');
+      } else {
+        reportsProvider.setTaskSearchCriteria('', '', '', '', '', '', '');
+      }
+
+      reportsProvider.searchTaskByCustomer(context);
+      context.read<DropDownBloc>()
+        ..add(const LoadAmcStatusesEvent())
+        ..add(const LoadUserDetailsEvent())
+        ..add(const LoadTaskTypesEvent())
+        ..add(const LoadFollowUpStatusEvent('3'))
+        ..add(const LoadEnquiryForEvent());
+    });
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _updateScreenType();
+    reportsProvider = context.read<TaskPageBloc>();
+  }
+
+  void _openTaskDialog(
+      TaskReportModel task, TaskTypeItem taskType, UserDetailItem user) {
+    final taskForm = context.read<TaskFormBloc>();
+    taskForm.customerId = task.customerId.toString();
+    taskForm.clearTaskDetails();
+
+    // Pre-populate data
+    taskForm.updateTaskType(taskType.taskTypeId, taskType.taskTypeName);
+    final userInTask = UserInTaskModel(
+        userDetailsId: user.userDetailsId,
+        userDetailsName: user.userDetailsName);
+    taskForm.addAssignedWorker(userInTask);
+
+    // Open Dialog
+    if (AppStyles.isWebScreen(context)) {
+      showDialog(
+        barrierDismissible: false,
+        context: context,
+        builder: (context) => Dialog(
+          backgroundColor: AppColors.transparent,
+          child: TaskCreationWidget(isEdit: false, taskId: '0'),
+        ),
+      );
+    } else {
+      Navigator.push(
+          context,
+          MaterialPageRoute(
+              builder: (context) => AddTaskMobile(isEdit: false, taskId: '0')));
+    }
+  }
+
+  Future<void> _quickSaveTask(TaskReportModel task, TaskTypeItem taskType,
+      UserDetailItem user) async {
+    final taskForm = context.read<TaskFormBloc>();
+    taskForm.customerId = task.customerId.toString();
+    taskForm.clearTaskDetails();
+
+    // Set task type
+    taskForm.updateTaskType(taskType.taskTypeId, taskType.taskTypeName);
+
+    // Set default AMC status if any
+    final defaultStatusId = taskType.defaultStatusId;
+    taskForm.updateAMCStatus(defaultStatusId != 0 ? defaultStatusId : 1, '');
+
+    // Set user
+    final userInTask = UserInTaskModel(
+        userDetailsId: user.userDetailsId,
+        userDetailsName: user.userDetailsName);
+    taskForm.addAssignedWorker(userInTask);
+
+    // Perform save task
+    await taskForm.saveTask(
+      '0',
+      '0',
+      taskType.taskTypeId.toString(),
+      '', // description
+      DateFormat('dd MMM yyyy').format(
+          DateTime.now().add(Duration(days: taskType.duration))), // date
+      DateFormat('HH:mm').format(DateTime.now()), // time
+      user.userDetailsId.toString(), // assignedWorker
+      context,
+      false, // isEdit
+      [], // audioFiles
+      dismissDialog: false,
+    );
+
+    if (mounted) {
+      reportsProvider.searchTaskByCustomer(context);
+    }
+  }
+
+  void _updateScreenType() {
+    _isMobile = !AppStyles.isWebScreen(context);
+  }
+
+  void _setupScrollListener() {
+    _scrollController.addListener(() {
+      // Only trigger on mobile
+      if (!AppStyles.isWebScreen(context)) {
+        if (_scrollController.position.pixels >=
+            _scrollController.position.maxScrollExtent - 200) {
+          _loadMoreTasks();
+        }
+      }
+    });
+  }
+
+  Future<void> _loadMoreTasks() async {
+    // Use TaskPageBloc (not ReportsProvider)
+    final taskProvider = context.read<TaskPageBloc>();
+
+    if (_isLoadingMore || !taskProvider.hasMorePages) {
+      return;
+    }
+
+    setState(() {
+      _isLoadingMore = true;
+    });
+
+    try {
+      // Use the loadMoreData method we just added
+      await taskProvider.loadMoreData(context);
+    } catch (e) {
+      print('Error loading more tasks: $e');
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isLoadingMore = false;
+        });
+      }
+    }
+  }
+
+  void _onSearchChanged(String query) {
+    if (_debounce?.isActive ?? false) _debounce!.cancel();
+    _debounce = Timer(const Duration(milliseconds: 500), () {
+      if (!mounted) return;
+      reportsProvider.setTaskSearchCriteria(
+        query,
+        reportsProvider.fromDateS,
+        reportsProvider.toDateS,
+        reportsProvider.Status,
+        reportsProvider.AssignedTo,
+        reportsProvider.TaskType,
+        reportsProvider.enquiryForS,
+      );
+      reportsProvider.goToPage(1);
+      reportsProvider.searchTaskByCustomer(context, isShowLoader: false);
+    });
+  }
+
+  @override
+  void dispose() {
+    _debounce?.cancel();
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
+  @override
+  Widget build(BuildContext context) {
+    final double rowHeight = AppStyles.isWebScreen(context) ? 36.0 : 48.0;
+    // Removed unused leadProvider
+
+    final reportsProvider = context.watch<TaskPageBloc>();
+
+    final provider = context.watch<DropDownBloc>().state;
+    final searchProvider = ProviderScope.containerOf(context).read(sidebarProvider.notifier);
+    final settingsProvider = context.watch<SettingsBloc>().state;
+
+    return Scaffold(
+      backgroundColor:
+          AppStyles.isWebScreen(context) ? null : AppColors.scaffoldColor,
+      key: _scaffoldKey,
+      appBar: !AppStyles.isWebScreen(context)
+          ? CustomAppBar(
+              leadingWidget: widget.initialStatusFilter != null
+                  ? Builder(
+                      builder: (context) => IconButton(
+                        icon: Container(
+                          padding: const EdgeInsets.all(8),
+                          decoration: BoxDecoration(
+                            color: AppColors.secondaryBlue.withValues(alpha: 0.1),
+                            borderRadius: BorderRadius.circular(4),
+                          ),
+                          child: const Icon(
+                            Icons.arrow_back,
+                            size: 20,
+                            color: AppColors.ink,
+                          ),
+                        ),
+                        onPressed: () => Navigator.pop(context),
+                      ),
+                    )
+                  : null,
+              onExcelTap: () async {
+                await reportsProvider.fetchTasksForExport(context);
+              },
+              showExcel: false,
+              showLogo: false,
+              showUserName: false,
+              showFilterIcon: false,
+              showSort: true,
+              onSortTap: (value) {
+                reportsProvider.setSortOption(value, context);
+              },
+              showOrder: true,
+              sortOrder: reportsProvider.sortOrder,
+              onOrderTap: () {
+                reportsProvider.toggleSortOrder(context);
+              },
+              onSearchTap: () {
+                reportsProvider.toggleFilter();
+
+                searchProvider.startSearch();
+              },
+              onFilterTap: () {
+                reportsProvider.toggleFilter();
+              },
+              onClearTap: () {
+                searchController.clear();
+                reportsProvider.setFilterState(false);
+                searchProvider.stopSearch();
+                reportsProvider.selectDateFilterOption(null);
+                reportsProvider.removeStatus();
+                reportsProvider.setTaskSearchCriteria(
+                    '', '', '', '', '', '', '');
+                reportsProvider.goToPage(1);
+                reportsProvider.searchTaskByCustomer(context);
+              },
+              title: 'Tasks',
+              onSearch: (String query) {
+                print('Searching for: $query');
+                if (AppStyles.isWebScreen(context)) {
+                  reportsProvider.setTaskSearchCriteria(
+                    query,
+                    reportsProvider.fromDateS,
+                    reportsProvider.toDateS,
+                    reportsProvider.Status,
+                    reportsProvider.AssignedTo,
+                    reportsProvider.TaskType,
+                    reportsProvider.enquiryForS,
+                  );
+                } else {
+                  reportsProvider.setTaskSearchCriteria(
+                    query,
+                    reportsProvider.fromDateS,
+                    reportsProvider.toDateS,
+                    reportsProvider.Status,
+                    reportsProvider.AssignedTo,
+                    reportsProvider.TaskType,
+                    reportsProvider.enquiryForS,
+                  );
+                }
+
+                reportsProvider.searchTaskByCustomer(context);
+              },
+              onChanged: _onSearchChanged,
+              searchController: searchController,
+            )
+          : null,
+      drawer: AppStyles.isWebScreen(context) ? null : const SidebarDrawer(),
+      body: Container(
+        color: AppStyles.isWebScreen(context)
+            ? AppColors.surfaceSubtle
+            : AppColors.scaffoldColor,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            // // Header
+            // AppStyles.isWebScreen(context)
+            //     ?
+
+            Padding(
+              padding:
+                  const EdgeInsets.symmetric(horizontal: 16.0, vertical: 8.0),
+              child: AppStyles.isWebScreen(context)
+                  ? Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Row(
+                          children: [
+                            if (widget.initialStatusFilter != null) ...[
+                              IconButton(
+                                icon: Container(
+                                  padding: const EdgeInsets.all(8),
+                                  decoration: BoxDecoration(
+                                    color: AppColors.secondaryBlue
+                                        .withValues(alpha: 0.1),
+                                    borderRadius: BorderRadius.circular(4),
+                                  ),
+                                  child: const Icon(
+                                    Icons.arrow_back,
+                                    size: 20,
+                                    color: AppColors.ink,
+                                  ),
+                                ),
+                                onPressed: () {
+                                  Navigator.pop(context);
+                                },
+                              ),
+                              const SizedBox(width: 8),
+                            ],
+                          ],
+                        ),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            // Entry Type Filter
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                GestureDetector(
+                                  onTap: () {
+                                    reportsProvider.setEntryType('myown');
+                                    reportsProvider.goToPage(1);
+                                    reportsProvider
+                                        .searchTaskByCustomer(context);
+                                  },
+                                  child: Container(
+                                    padding: const EdgeInsets.only(bottom: 2),
+                                    decoration: BoxDecoration(
+                                      border: Border(
+                                        bottom: BorderSide(
+                                          color:
+                                              reportsProvider.entryType != 'all'
+                                                  ? AppColors.primaryBlue
+                                                  : AppColors.transparent,
+                                          width: 2.0,
+                                        ),
+                                      ),
+                                    ),
+                                    child: Text(
+                                      'ME',
+                                      style: TextStyle(
+                                        color:
+                                            reportsProvider.entryType != 'all'
+                                                ? AppColors.primaryBlue
+                                                : AppColors.greyMid,
+                                        fontWeight:
+                                            reportsProvider.entryType != 'all'
+                                                ? FontWeight.w500
+                                                : FontWeight.normal,
+                                        fontSize: 14,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 16),
+                                GestureDetector(
+                                  onTap: () {
+                                    reportsProvider.setEntryType('all');
+                                    reportsProvider.goToPage(1);
+                                    reportsProvider
+                                        .searchTaskByCustomer(context);
+                                  },
+                                  child: Container(
+                                    padding: const EdgeInsets.only(bottom: 2),
+                                    decoration: BoxDecoration(
+                                      border: Border(
+                                        bottom: BorderSide(
+                                          color:
+                                              reportsProvider.entryType == 'all'
+                                                  ? AppColors.primaryBlue
+                                                  : AppColors.transparent,
+                                          width: 2.0,
+                                        ),
+                                      ),
+                                    ),
+                                    child: Text(
+                                      'ALL',
+                                      style: TextStyle(
+                                        color:
+                                            reportsProvider.entryType == 'all'
+                                                ? AppColors.primaryBlue
+                                                : AppColors.greyMid,
+                                        fontWeight:
+                                            reportsProvider.entryType == 'all'
+                                                ? FontWeight.w500
+                                                : FontWeight.normal,
+                                        fontSize: 14,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            Container(
+                              width: 280,
+                              height: 38,
+                              decoration: BoxDecoration(
+                                color: AppColors.surfaceLight,
+                                borderRadius: BorderRadius.circular(4),
+                                border: Border.all(
+                                    color: AppColors.surfaceSubtle, width: 1.0),
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: AppColors.ink.withValues(alpha: 0.02),
+                                    blurRadius: 4,
+                                    offset: const Offset(0, 2),
+                                  ),
+                                ],
+                              ),
+                              child: TextField(
+                                controller: searchController,
+                                focusNode: searchFocusNodeWeb,
+                                textAlignVertical: TextAlignVertical.center,
+                                onTap: () {
+                                  Future.microtask(() {
+                                    if (searchController.text.isNotEmpty &&
+                                        searchController.selection.baseOffset ==
+                                            0 &&
+                                        searchController
+                                                .selection.extentOffset ==
+                                            searchController.text.length) {
+                                      searchController.selection =
+                                          TextSelection.collapsed(
+                                              offset:
+                                                  searchController.text.length);
+                                    }
+                                  });
+                                },
+                                onSubmitted: (query) {
+                                  if (_debounce?.isActive ?? false) {
+                                    _debounce!.cancel();
+                                  }
+                                  reportsProvider.setTaskSearchCriteria(
+                                    query,
+                                    reportsProvider.fromDateS,
+                                    reportsProvider.toDateS,
+                                    reportsProvider.Status,
+                                    reportsProvider.AssignedTo,
+                                    reportsProvider.TaskType,
+                                    reportsProvider.enquiryForS,
+                                  );
+                                  reportsProvider.searchTaskByCustomer(context);
+                                },
+                                decoration: InputDecoration(
+                                  hintText: 'Search here...',
+                                  hintStyle: const TextStyle(
+                                    color: AppColors.greyMid,
+                                    fontSize: 13,
+                                  ),
+                                  border: InputBorder.none,
+                                  isDense: true,
+                                  contentPadding: const EdgeInsets.symmetric(
+                                      horizontal: 16, vertical: 10),
+                                  suffixIcon: GestureDetector(
+                                    onTap: () {
+                                      if (_debounce?.isActive ?? false) {
+                                        _debounce!.cancel();
+                                      }
+                                      reportsProvider.setTaskSearchCriteria(
+                                        searchController.text,
+                                        reportsProvider.fromDateS,
+                                        reportsProvider.toDateS,
+                                        reportsProvider.Status,
+                                        reportsProvider.AssignedTo,
+                                        reportsProvider.TaskType,
+                                        reportsProvider.enquiryForS,
+                                      );
+                                      reportsProvider.goToPage(1);
+                                      reportsProvider
+                                          .searchTaskByCustomer(context);
+                                    },
+                                    child: const Icon(Icons.search,
+                                        color: AppColors.navy, size: 18),
+                                  ),
+                                ),
+                              ),
+                            ),
+                            PopupMenuButton<int>(
+                              icon: const Icon(Icons.sort,
+                                  color: AppColors.navy),
+                              tooltip: 'Sort By',
+                              onSelected: (int value) {
+                                reportsProvider.setSortOption(value, context);
+                              },
+                              itemBuilder: (BuildContext context) => [
+                                const PopupMenuItem(
+                                  value: 0,
+                                  child: Text('Default'),
+                                ),
+                                const PopupMenuItem(
+                                  value: 1,
+                                  child: Text('ID No'),
+                                ),
+                                const PopupMenuItem(
+                                  value: 2,
+                                  child: Text('Creation Date'),
+                                ),
+                                const PopupMenuItem(
+                                  value: 3,
+                                  child: Text('Followup Date'),
+                                ),
+                              ],
+                            ),
+                            IconButton(
+                              icon: Icon(
+                                reportsProvider.sortOrder == 'ASC'
+                                    ? Icons.arrow_upward
+                                    : Icons.arrow_downward,
+                                color: AppColors.navy,
+                                size: 20,
+                              ),
+                              onPressed: () =>
+                                  reportsProvider.toggleSortOrder(context),
+                              tooltip: reportsProvider.sortOrder == 'ASC'
+                                  ? 'Ascending'
+                                  : 'Descending',
+                            ),
+                            CustomFilterButton(
+                              onPressed: () {
+                                reportsProvider.toggleFilter();
+                              },
+                              isFilter: reportsProvider.isFilter,
+                            ),
+                            ElevatedButton.icon(
+                              onPressed: () async {
+                                await reportsProvider
+                                    .fetchTasksForExport(context);
+                              },
+                              icon: const Icon(Icons.download, size: 16),
+                              label: const Text(
+                                'Export to Excel',
+                                style: TextStyle(
+                                  fontWeight: FontWeight.w500,
+                                  fontSize: 13,
+                                ),
+                              ),
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: AppColors.primaryBlue,
+                                foregroundColor: AppColors.surfaceLight,
+                                elevation: 0,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 16,
+                                  vertical: 12,
+                                ),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(4),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    )
+                  : Column(
+                      children: [
+                        // Mobile Layout
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          crossAxisAlignment: CrossAxisAlignment.center,
+                          children: [
+                            // Left side: Tasks title only
+                            Row(
+                              children: [
+                                if (widget.initialStatusFilter != null) ...[
+                                  IconButton(
+                                    icon: const Icon(Icons.arrow_back,
+                                        color: AppColors.navy),
+                                    onPressed: () {
+                                      Navigator.pop(context);
+                                    },
+                                  ),
+                                  const SizedBox(width: 8),
+                                ],
+                              ],
+                            ),
+                            Expanded(
+                              child: Row(
+                                  mainAxisAlignment: MainAxisAlignment.end,
+                                  children: [
+                                    // Entry Type Filter
+                                    Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        GestureDetector(
+                                          onTap: () {
+                                            reportsProvider
+                                                .setEntryType('myown');
+                                            reportsProvider.goToPage(1);
+                                            reportsProvider
+                                                .searchTaskByCustomer(context);
+                                          },
+                                          child: Container(
+                                            padding: const EdgeInsets.only(
+                                                bottom: 2),
+                                            decoration: BoxDecoration(
+                                              border: Border(
+                                                bottom: BorderSide(
+                                                  color: reportsProvider
+                                                              .entryType !=
+                                                          'all'
+                                                      ? AppColors.primaryBlue
+                                                      : AppColors.transparent,
+                                                  width: 2.0,
+                                                ),
+                                              ),
+                                            ),
+                                            child: Text(
+                                              'ME',
+                                              style: TextStyle(
+                                                color:
+                                                    reportsProvider.entryType !=
+                                                            'all'
+                                                        ? AppColors.primaryBlue
+                                                        : AppColors.greyMid,
+                                                fontWeight:
+                                                    reportsProvider.entryType !=
+                                                            'all'
+                                                        ? FontWeight.w500
+                                                        : FontWeight.normal,
+                                                fontSize: 14,
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                        const SizedBox(width: 16),
+                                        GestureDetector(
+                                          onTap: () {
+                                            reportsProvider.setEntryType('all');
+                                            reportsProvider.goToPage(1);
+                                            reportsProvider
+                                                .searchTaskByCustomer(context);
+                                          },
+                                          child: Container(
+                                            padding: const EdgeInsets.only(
+                                                bottom: 2),
+                                            decoration: BoxDecoration(
+                                              border: Border(
+                                                bottom: BorderSide(
+                                                  color: reportsProvider
+                                                              .entryType ==
+                                                          'all'
+                                                      ? AppColors.primaryBlue
+                                                      : AppColors.transparent,
+                                                  width: 2.0,
+                                                ),
+                                              ),
+                                            ),
+                                            child: Text(
+                                              'ALL',
+                                              style: TextStyle(
+                                                color:
+                                                    reportsProvider.entryType ==
+                                                            'all'
+                                                        ? AppColors.primaryBlue
+                                                        : AppColors.greyMid,
+                                                fontWeight:
+                                                    reportsProvider.entryType ==
+                                                            'all'
+                                                        ? FontWeight.w500
+                                                        : FontWeight.normal,
+                                                fontSize: 14,
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                    const SizedBox(width: 16),
+                                    CustomFilterButton(
+                                      onPressed: () {
+                                        reportsProvider.toggleFilter();
+                                      },
+                                      isFilter: reportsProvider.isFilter,
+                                    ),
+                                  ]),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+            ),
+            if (reportsProvider.isFilter && AppStyles.isWebScreen(context))
+              Container(
+                margin:
+                    const EdgeInsets.symmetric(horizontal: 16.0, vertical: 8.0),
+                padding: const EdgeInsets.all(10.0),
+                decoration: BoxDecoration(
+                  color: AppColors.surfaceLight,
+                  borderRadius: BorderRadius.circular(4),
+                  boxShadow: [
+                    BoxShadow(
+                      color: AppColors.ink.withValues(alpha: 0.02),
+                      blurRadius: 4,
+                      offset: const Offset(0, 2),
+                    ),
+                  ],
+                ),
+                child: Wrap(
+                  spacing: 12,
+                  runSpacing: 10,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    // Status Filter
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 16, vertical: 6),
+                      decoration: BoxDecoration(
+                        color: AppColors.surfaceLight,
+                        borderRadius: BorderRadius.circular(4),
+                        border: Border.all(
+                            color: reportsProvider.selectedStatus != null &&
+                                    reportsProvider.selectedStatus != 0
+                                ? AppColors.primaryBlue
+                                : AppColors.surfaceMuted!),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Text('Status: ',
+                              style: TextStyle(fontSize: 14)),
+                          DropdownButton<int>(
+                            value: reportsProvider.selectedStatus,
+                            hint: const Text('All',
+                                style: TextStyle(fontSize: 14)),
+                            items: [
+                                  const DropdownMenuItem<int>(
+                                    value: 0,
+                                    child: Text('All',
+                                        style: TextStyle(fontSize: 14)),
+                                  ),
+                                ] +
+                                provider.followUpData
+                                    .map((status) => DropdownMenuItem<int>(
+                                          value: status.statusId,
+                                          child: ConstrainedBox(
+                                            constraints: const BoxConstraints(
+                                                maxWidth: 150),
+                                            child: Text(
+                                              StatusUtils.getDisplayStatus(
+                                                  status.statusName ?? ''),
+                                              overflow: TextOverflow.ellipsis,
+                                              style:
+                                                  const TextStyle(fontSize: 14),
+                                            ),
+                                          ),
+                                        ))
+                                    .toList(),
+                            onChanged: (int? newValue) {
+                              if (newValue != null) {
+                                reportsProvider.setStatus(newValue);
+                                reportsProvider.goToPage(1);
+                                reportsProvider.searchTaskByCustomer(context);
+                              }
+                            },
+                            underline: Container(),
+                            isDense: true,
+                            iconSize: 18,
+                          ),
+                        ],
+                      ),
+                    ),
+
+                    // Date Filter
+                    GestureDetector(
+                      onTap: () {
+                        onClickTopButton(context);
+                      },
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 16, vertical: 6),
+                        decoration: BoxDecoration(
+                          color: AppColors.surfaceLight,
+                          borderRadius: BorderRadius.circular(4),
+                          border: Border.all(
+                              color: reportsProvider.fromDate != null ||
+                                      reportsProvider.toDate != null
+                                  ? AppColors.primaryBlue
+                                  : AppColors.surfaceMuted!),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              reportsProvider.fromDate == null &&
+                                      reportsProvider.toDate == null
+                                  ? 'Follow-Up Date: All'
+                                  : 'Date: ${reportsProvider.formattedFromDate} - ${reportsProvider.formattedToDate}',
+                              style: const TextStyle(fontSize: 14),
+                            ),
+                            const SizedBox(width: 8),
+                            const Icon(Icons.arrow_drop_down,
+                                color: AppColors.slate, size: 20),
+                          ],
+                        ),
+                      ),
+                    ),
+
+                    // Assigned To Filter
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 16, vertical: 6),
+                      decoration: BoxDecoration(
+                        color: AppColors.surfaceLight,
+                        borderRadius: BorderRadius.circular(4),
+                        border: Border.all(
+                            color: reportsProvider.selectedUser != null &&
+                                    reportsProvider.selectedUser != 0
+                                ? AppColors.primaryBlue
+                                : AppColors.surfaceMuted!),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Text('Assigned To: ',
+                              style: TextStyle(fontSize: 14)),
+                          DropdownButton<int>(
+                            value: reportsProvider.selectedUser,
+                            hint: const Text('All',
+                                style: TextStyle(fontSize: 14)),
+                            items: [
+                                  const DropdownMenuItem<int>(
+                                    value: 0,
+                                    child: Text('All',
+                                        style: TextStyle(fontSize: 14)),
+                                  ),
+                                ] +
+                                provider.searchUserDetails
+                                    .map((user) => DropdownMenuItem<int>(
+                                          value: user.userDetailsId,
+                                          child: ConstrainedBox(
+                                            constraints: const BoxConstraints(
+                                                maxWidth: 150),
+                                            child: Text(
+                                              user.userDetailsName,
+                                              overflow: TextOverflow.ellipsis,
+                                              style:
+                                                  const TextStyle(fontSize: 14),
+                                            ),
+                                          ),
+                                        ))
+                                    .toList(),
+                            onChanged: (int? newValue) {
+                              if (newValue != null) {
+                                reportsProvider.setUserFilterStatus(newValue);
+                                reportsProvider.goToPage(1);
+                                reportsProvider.searchTaskByCustomer(context);
+                              }
+                            },
+                            underline: Container(),
+                            isDense: true,
+                            iconSize: 18,
+                          ),
+                        ],
+                      ),
+                    ),
+
+                    // Task Type Filter
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 16, vertical: 6),
+                      decoration: BoxDecoration(
+                        color: AppColors.surfaceLight,
+                        borderRadius: BorderRadius.circular(4),
+                        border: Border.all(
+                            color: reportsProvider.selectedTaskType != null &&
+                                    reportsProvider.selectedTaskType != 0
+                                ? AppColors.primaryBlue
+                                : AppColors.surfaceMuted!),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Text('Task Type: ',
+                              style: TextStyle(fontSize: 14)),
+                          DropdownButton<int>(
+                            value: reportsProvider.selectedTaskType,
+                            hint: const Text('All',
+                                style: TextStyle(fontSize: 14)),
+                            items: [
+                                  const DropdownMenuItem<int>(
+                                    value: 0,
+                                    child: Text('All',
+                                        style: TextStyle(fontSize: 14)),
+                                  ),
+                                ] +
+                                provider.taskType
+                                    .map((task) => DropdownMenuItem<int>(
+                                          value: task.taskTypeId,
+                                          child: ConstrainedBox(
+                                            constraints: const BoxConstraints(
+                                                maxWidth: 150),
+                                            child: Text(
+                                              task.taskTypeName,
+                                              overflow: TextOverflow.ellipsis,
+                                              style:
+                                                  const TextStyle(fontSize: 14),
+                                            ),
+                                          ),
+                                        ))
+                                    .toList(),
+                            onChanged: (int? newValue) {
+                              if (newValue != null) {
+                                reportsProvider.setTaskType(newValue);
+                                reportsProvider.goToPage(1);
+                                reportsProvider.searchTaskByCustomer(context);
+                              }
+                            },
+                            underline: Container(),
+                            isDense: true,
+                            iconSize: 18,
+                          ),
+                        ],
+                      ),
+                    ),
+
+                    // Enquiry For Filter
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 16, vertical: 6),
+                      decoration: BoxDecoration(
+                        color: AppColors.surfaceLight,
+                        borderRadius: BorderRadius.circular(4),
+                        border: Border.all(
+                            color: reportsProvider.selectedEnquiryFor != null &&
+                                    reportsProvider.selectedEnquiryFor != 0
+                                ? AppColors.primaryBlue
+                                : AppColors.surfaceMuted!),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Text('Enquiry For: ',
+                              style: TextStyle(fontSize: 14)),
+                          DropdownButton<int>(
+                            value: reportsProvider.selectedEnquiryFor,
+                            hint: const Text('All',
+                                style: TextStyle(fontSize: 14)),
+                            items: [
+                                  const DropdownMenuItem<int>(
+                                    value: 0,
+                                    child: Text('All',
+                                        style: TextStyle(fontSize: 14)),
+                                  ),
+                                ] +
+                                provider.enquiryForList
+                                    .map((enquiry) => DropdownMenuItem<int>(
+                                          value: enquiry.enquiryForId,
+                                          child: ConstrainedBox(
+                                            constraints: const BoxConstraints(
+                                                maxWidth: 150),
+                                            child: Text(
+                                              enquiry.enquiryForName,
+                                              overflow: TextOverflow.ellipsis,
+                                              style:
+                                                  const TextStyle(fontSize: 14),
+                                            ),
+                                          ),
+                                        ))
+                                    .toList(),
+                            onChanged: (int? newValue) {
+                              if (newValue != null) {
+                                reportsProvider.setEnquiryFor(newValue);
+                                reportsProvider.goToPage(1);
+                                reportsProvider.searchTaskByCustomer(context);
+                              }
+                            },
+                            underline: Container(),
+                            isDense: true,
+                            iconSize: 18,
+                          ),
+                        ],
+                      ),
+                    ),
+
+                    // Reset Button
+                    if (reportsProvider.fromDate != null ||
+                        reportsProvider.toDate != null ||
+                        (reportsProvider.selectedStatus != null &&
+                            reportsProvider.selectedStatus != 0) ||
+                        (reportsProvider.selectedUser != null &&
+                            reportsProvider.selectedUser != 0) ||
+                        (reportsProvider.selectedTaskType != null &&
+                            reportsProvider.selectedTaskType != 0) ||
+                        (reportsProvider.selectedEnquiryFor != null &&
+                            reportsProvider.selectedEnquiryFor != 0) ||
+                        reportsProvider.Search.isNotEmpty)
+                      ElevatedButton(
+                        onPressed: () {
+                          reportsProvider.selectDateFilterOption(null);
+                          reportsProvider.removeStatus();
+                          reportsProvider.setEntryType('myown');
+                          searchController.clear();
+                          reportsProvider.setTaskSearchCriteria(
+                              '', '', '', '', '', '', '');
+                          reportsProvider.goToPage(1);
+                          reportsProvider.searchTaskByCustomer(context);
+                        },
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: AppColors.surfaceLight,
+                          foregroundColor: AppColors.textRed,
+                          side: BorderSide(color: AppColors.textRed),
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 16, vertical: 12),
+                          shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(4)),
+                        ),
+                        child: const Text('Reset'),
+                      ),
+                  ],
+                ),
+              ),
+            if (reportsProvider.isFilter && !AppStyles.isWebScreen(context))
+              Expanded(
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 80),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      // Status Filter (lead page order: Status first)
+                      const CustomText('Status',
+                          fontSize: 16, fontWeight: FontWeight.bold),
+                      const SizedBox(height: 10),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          FilterChipWidget(
+                            label: 'All',
+                            isSelected:
+                                reportsProvider.selectedStatusIds.contains(0),
+                            onTap: () => reportsProvider.toggleStatus(0),
+                          ),
+                          ...provider.followUpData
+                              .map((status) => FilterChipWidget(
+                                    label: StatusUtils.getDisplayStatus(
+                                        status.statusName ?? ''),
+                                    isSelected: reportsProvider
+                                        .selectedStatusIds
+                                        .contains(status.statusId),
+                                    onTap: () => reportsProvider
+                                        .toggleStatus(status.statusId!),
+                                  )),
+                        ],
+                      ),
+                      const SizedBox(height: 16),
+                      // Date Filter button for Mobile (after Status, like lead page)
+                      Wrap(
+                        spacing: 8.0,
+                        runSpacing: 8.0,
+                        children: [
+                          GestureDetector(
+                            onTap: () {
+                              onClickTopButton(context);
+                            },
+                            child: Container(
+                              height: 32,
+                              decoration: BoxDecoration(
+                                color: AppColors.scaffoldColor,
+                                borderRadius: BorderRadius.circular(4),
+                              ),
+                              child: Padding(
+                                padding:
+                                    const EdgeInsets.symmetric(horizontal: 12),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Flexible(
+                                      child: ConstrainedBox(
+                                        constraints:
+                                            const BoxConstraints(maxWidth: 200),
+                                        child: Text(
+                                          reportsProvider.fromDate == null &&
+                                                  reportsProvider.toDate == null
+                                              ? 'Follow-Up Date: All'
+                                              : 'Date : ${reportsProvider.formattedFromDate} - ${reportsProvider.formattedToDate}',
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(
+                                            fontSize: 14,
+                                            fontWeight: FontWeight.w500,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 4),
+                                    Icon(
+                                      Icons.keyboard_arrow_down,
+                                      color: AppColors.textGrey3,
+                                      size: 18,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 16),
+                      const CustomText('Assigned To',
+                          fontSize: 16, fontWeight: FontWeight.bold),
+                      const SizedBox(height: 10),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          FilterChipWidget(
+                            label: 'All',
+                            isSelected:
+                                reportsProvider.selectedUserIds.contains(0),
+                            onTap: () => reportsProvider.toggleUserFilter(0),
+                          ),
+                          ...provider.searchUserDetails
+                              .map((user) => FilterChipWidget(
+                                    label: user.userDetailsName,
+                                    isSelected: reportsProvider.selectedUserIds
+                                        .contains(user.userDetailsId),
+                                    onTap: () => reportsProvider
+                                        .toggleUserFilter(user.userDetailsId),
+                                  )),
+                        ],
+                      ),
+                      const SizedBox(height: 16),
+                      const CustomText('Task Type',
+                          fontSize: 16, fontWeight: FontWeight.bold),
+                      const SizedBox(height: 10),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          FilterChipWidget(
+                            label: 'All',
+                            isSelected: reportsProvider
+                                .selectedTaskTypeFilterIds
+                                .contains(0),
+                            onTap: () =>
+                                reportsProvider.toggleTaskTypeFilter(0),
+                          ),
+                          ...provider.taskType.map((task) => FilterChipWidget(
+                                label: task.taskTypeName,
+                                isSelected: reportsProvider
+                                    .selectedTaskTypeFilterIds
+                                    .contains(task.taskTypeId),
+                                onTap: () => reportsProvider
+                                    .toggleTaskTypeFilter(task.taskTypeId),
+                              )),
+                        ],
+                      ),
+                      const SizedBox(height: 16),
+                      const CustomText('Entry Type',
+                          fontSize: 16, fontWeight: FontWeight.bold),
+                      const SizedBox(height: 10),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          FilterChipWidget(
+                            label: 'All',
+                            isSelected: reportsProvider.entryType == 'all',
+                            onTap: () {
+                              reportsProvider.setEntryType('all');
+                            },
+                          ),
+                          FilterChipWidget(
+                            label: 'My Own',
+                            isSelected: reportsProvider.entryType == 'myown',
+                            onTap: () {
+                              reportsProvider.setEntryType('myown');
+                            },
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 16),
+                      const CustomText('Enquiry For',
+                          fontSize: 16, fontWeight: FontWeight.bold),
+                      const SizedBox(height: 10),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          FilterChipWidget(
+                            label: 'All',
+                            isSelected: reportsProvider.selectedEnquiryForIds
+                                .contains(0),
+                            onTap: () =>
+                                reportsProvider.toggleEnquiryForFilter(0),
+                          ),
+                          ...provider.enquiryForList
+                              .map((enquiry) => FilterChipWidget(
+                                    label: enquiry.enquiryForName,
+                                    isSelected: reportsProvider
+                                        .selectedEnquiryForIds
+                                        .contains(enquiry.enquiryForId),
+                                    onTap: () =>
+                                        reportsProvider.toggleEnquiryForFilter(
+                                            enquiry.enquiryForId),
+                                  )),
+                        ],
+                      ),
+                      const SizedBox(height: 24),
+                      if (reportsProvider.fromDate != null ||
+                          reportsProvider.toDate != null ||
+                          !reportsProvider.selectedStatusIds
+                              .every((id) => id == 0) ||
+                          !reportsProvider.selectedUserIds
+                              .every((id) => id == 0) ||
+                          !reportsProvider.selectedTaskTypeFilterIds
+                              .every((id) => id == 0) ||
+                          !reportsProvider.selectedEnquiryForIds
+                              .every((id) => id == 0) ||
+                          reportsProvider.Search.isNotEmpty)
+                        SizedBox(
+                          width: double.infinity,
+                          child: OutlinedButton(
+                            onPressed: () {
+                              reportsProvider.selectDateFilterOption(null);
+                              reportsProvider.removeStatus();
+                              reportsProvider.setEntryType('myown');
+                              searchController.clear();
+                              reportsProvider.setTaskSearchCriteria(
+                                  '', '', '', '', '', '', '');
+                              reportsProvider.goToPage(1);
+                              reportsProvider.searchTaskByCustomer(context);
+                            },
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: AppColors.textRed,
+                              side: BorderSide(color: AppColors.textRed),
+                              padding: const EdgeInsets.symmetric(vertical: 12),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(4),
+                              ),
+                            ),
+                            child: const Text('Reset All Filters'),
+                          ),
+                        ),
+                      const SizedBox(height: 80),
+                    ],
+                  ),
+                ),
+              ),
+            if (!reportsProvider.isFilter || AppStyles.isWebScreen(context))
+              Expanded(
+                child: Padding(
+                  padding: AppStyles.isWebScreen(context)
+                      ? const EdgeInsets.only(
+                          left: 16.0, right: 16.0, bottom: 4.0)
+                      : EdgeInsets.zero,
+                  child: Container(
+                    decoration: BoxDecoration(
+                      color: AppColors.surfaceLight,
+                      borderRadius: AppStyles.isWebScreen(context)
+                          ? BorderRadius.circular(4)
+                          : BorderRadius.zero,
+                    ),
+                    child: Padding(
+                      padding: AppStyles.isWebScreen(context)
+                          ? const EdgeInsets.fromLTRB(8.0, 0.0, 8.0, 8.0)
+                          : EdgeInsets.zero,
+                      child: Column(
+                        children: [
+                          if (!AppStyles.isWebScreen(context))
+                            Padding(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 12, vertical: 8),
+                              child: Row(
+                                mainAxisAlignment: MainAxisAlignment.end,
+                                children: [
+                                  CustomText(
+                                    'Total Tasks: ${reportsProvider.totalSize}',
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w500,
+                                    color: AppColors.textGrey3,
+                                  ),
+                                ],
+                              ),
+                            )
+                          else
+                            Container(
+                              decoration: BoxDecoration(
+                                color: AppColors.primaryBlue,
+                                borderRadius: BorderRadius.circular(4),
+                              ),
+                              child: const Row(
+                                mainAxisAlignment: MainAxisAlignment.start,
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  SizedBox(
+                                    width: 80,
+                                    child: Padding(
+                                      padding: EdgeInsets.symmetric(
+                                          vertical: 4.0, horizontal: 12.0),
+                                      child: Text('No.',
+                                          style: TextStyle(
+                                              fontWeight: FontWeight.bold,
+                                              color: AppColors.surfaceLight)),
+                                    ),
+                                  ),
+                                  TableWidget(
+                                      flex: 2,
+                                      title: 'Customer',
+                                      padding: EdgeInsets.symmetric(
+                                          vertical: 4.0, horizontal: 12.0),
+                                      alignment: Alignment.centerLeft,
+                                      color: AppColors.surfaceLight),
+                                  TableWidget(
+                                      width: 110,
+                                      title: 'Mobile No.',
+                                      fontSize: 13,
+                                      padding: EdgeInsets.symmetric(
+                                          vertical: 4.0, horizontal: 12.0),
+                                      color: AppColors.surfaceLight),
+                                  TableWidget(
+                                      flex: 2,
+                                      title: 'Task',
+                                      fontSize: 13,
+                                      padding: EdgeInsets.symmetric(
+                                          vertical: 4.0, horizontal: 12.0),
+                                      color: AppColors.surfaceLight),
+                                  TableWidget(
+                                      width: 150,
+                                      title: 'Enquiry for',
+                                      fontSize: 13,
+                                      padding: EdgeInsets.symmetric(
+                                          vertical: 4.0, horizontal: 12.0),
+                                      color: AppColors.surfaceLight),
+                                  TableWidget(
+                                      flex: 2,
+                                      title: 'Staff',
+                                      fontSize: 13,
+                                      padding: EdgeInsets.symmetric(
+                                          vertical: 4.0, horizontal: 12.0),
+                                      color: AppColors.surfaceLight),
+                                  TableWidget(
+                                      flex: 2,
+                                      title: 'Description',
+                                      fontSize: 13,
+                                      padding: EdgeInsets.symmetric(
+                                          vertical: 4.0, horizontal: 12.0),
+                                      color: AppColors.surfaceLight),
+                                  TableWidget(
+                                      width: 110,
+                                      title: 'Date',
+                                      fontSize: 13,
+                                      padding: EdgeInsets.symmetric(
+                                          vertical: 4.0, horizontal: 12.0),
+                                      color: AppColors.surfaceLight),
+                                  TableWidget(
+                                      width: 120,
+                                      title: 'Status',
+                                      fontSize: 13,
+                                      padding: EdgeInsets.symmetric(
+                                          vertical: 4.0, horizontal: 12.0),
+                                      color: AppColors.surfaceLight),
+                                ],
+                              ),
+                            ),
+
+                          // Data Rows - with proper error handling
+                          Expanded(
+                            child: reportsProvider.taskReport.isEmpty
+                                ? const Center(child: Text("No tasks found"))
+                                : ListView.builder(
+                                    controller:
+                                        _scrollController, // Add this line
+
+                                    shrinkWrap: false,
+                                    physics:
+                                        const AlwaysScrollableScrollPhysics(),
+                                    itemCount: reportsProvider
+                                            .taskReport.length +
+                                        (_isLoadingMore &&
+                                                !AppStyles.isWebScreen(context)
+                                            ? 1
+                                            : 0),
+                                    itemBuilder: (context, index) {
+                                      // Show loading indicator at bottom for mobile
+                                      if (!AppStyles.isWebScreen(context) &&
+                                          index ==
+                                              reportsProvider
+                                                  .taskReport.length &&
+                                          _isLoadingMore) {
+                                        return const Padding(
+                                          padding: EdgeInsets.all(16),
+                                          child: Center(
+                                            child: CircularProgressIndicator(),
+                                          ),
+                                        );
+                                      }
+                                      var task =
+                                          reportsProvider.taskReport[index];
+
+                                      final itemNumber =
+                                          ((reportsProvider.pageIndex ?? 1) -
+                                                      1) *
+                                                  (reportsProvider.pageSize ??
+                                                      20) +
+                                              index +
+                                              1;
+
+                                      if (!AppStyles.isWebScreen(context)) {
+                                        return Column(
+                                          children: [
+                                            Divider(
+                                              height: 1,
+                                              thickness: 1,
+                                              color: AppColors.grey,
+                                            ),
+                                            TaskReportCard(
+                                              task: task,
+                                              isExpanded: reportsProvider
+                                                      .expandedIndex ==
+                                                  index,
+                                              onTap: () => reportsProvider
+                                                  .toggleExpansion(index),
+                                              showStatusUpdate: (ctx, t) {
+                                                reportsProvider
+                                                    .selectedTaskTypeIds
+                                                    .clear();
+                                                reportsProvider.taskTypeModel
+                                                    .clear();
+                                                statusDialogMobile(t)
+                                                    .then((value) {
+                                                  if (value == true) {
+                                                    reportsProvider.goToPage(1);
+                                                    reportsProvider
+                                                        .searchTaskByCustomer(
+                                                            context);
+                                                  }
+                                                });
+                                              },
+                                            ),
+                                          ],
+                                        );
+                                      } else {
+                                        return InkWell(
+                                          onTap: () {
+                                            reportsProvider.selectedTaskTypeIds
+                                                .clear();
+                                            reportsProvider.taskTypeModel
+                                                .clear();
+                                            if (task.customerName.isEmpty) {
+                                              updateStatusDialogWithoutTask(
+                                                      task)
+                                                  .then((value) {
+                                                if (value == true) {
+                                                  reportsProvider.goToPage(1);
+                                                  reportsProvider
+                                                      .searchTaskByCustomer(
+                                                          context);
+                                                }
+                                              });
+                                            } else {
+                                              if (AppStyles.isWebScreen(
+                                                  context)) {
+                                                statusDialog(task)
+                                                    .then((value) {
+                                                  if (value == true) {
+                                                    reportsProvider.goToPage(1);
+                                                    reportsProvider
+                                                        .searchTaskByCustomer(
+                                                            context);
+                                                  }
+                                                });
+                                              } else {
+                                                statusDialogMobile(task)
+                                                    .then((value) {
+                                                  if (value == true) {
+                                                    reportsProvider.goToPage(1);
+                                                    reportsProvider
+                                                        .searchTaskByCustomer(
+                                                            context);
+                                                  }
+                                                });
+                                              }
+                                            }
+                                          },
+                                          hoverColor: AppColors.surfaceLight,
+                                          child: Container(
+                                            constraints: BoxConstraints(minHeight: rowHeight),
+                                            decoration: BoxDecoration(
+                                              color: index % 2 == 0
+                                                  ? AppColors.surfaceLight
+                                                  : AppColors.surfaceLight,
+                                              borderRadius:
+                                                  BorderRadius.circular(4),
+                                            ),
+                                            child: Row(
+                                              children: [
+                                                SizedBox(
+                                                  width: 80,
+                                                  child: Padding(
+                                                    padding: const EdgeInsets
+                                                        .symmetric(
+                                                        vertical: 4.0,
+                                                        horizontal: 12.0),
+                                                    child: Text(
+                                                      itemNumber.toString(),
+                                                      style: const TextStyle(
+                                                        fontWeight:
+                                                            FontWeight.bold,
+                                                        fontSize: 13,
+                                                      ),
+                                                    ),
+                                                  ),
+                                                ),
+                                                TableWidget(
+                                                  flex: 2,
+                                                  padding: const EdgeInsets
+                                                      .symmetric(
+                                                      vertical: 4.0,
+                                                      horizontal: 12.0),
+                                                  data: Row(
+                                                    children: [
+                                                      Expanded(
+                                                        child: Container(
+                                                          decoration:
+                                                              BoxDecoration(
+                                                            color: const Color(
+                                                                0xFFEBF5FF),
+                                                            borderRadius:
+                                                                BorderRadius
+                                                                    .circular(
+                                                                        5),
+                                                          ),
+                                                          padding:
+                                                              const EdgeInsets
+                                                                  .symmetric(
+                                                            horizontal: 10,
+                                                            vertical: 6,
+                                                          ),
+                                                          child: InkWell(
+                                                            onTap: () {
+                                                              context.push(
+                                                                  '${CustomerDetailsScreen.route}${task.customerId.toString()}/${'true'}');
+                                                            },
+                                                            child: Text(
+                                                              task.customerName ??
+                                                                  'Unknown',
+                                                              overflow:
+                                                                  TextOverflow
+                                                                      .ellipsis,
+                                                              maxLines: 1,
+                                                              style:
+                                                                  const TextStyle(
+                                                                color:
+                                                                    AppColors.navy,
+                                                                fontWeight:
+                                                                    FontWeight
+                                                                        .w500,
+                                                                fontSize: 13,
+                                                              ),
+                                                            ),
+                                                          ),
+                                                        ),
+                                                      ),
+                                                      _HoverMenuAnchor(
+                                                        builder: (context,
+                                                            controller,
+                                                            onHover,
+                                                            child) {
+                                                          return InkWell(
+                                                            onTap: () {
+                                                              if (controller
+                                                                  .isOpen) {
+                                                                controller
+                                                                    .close();
+                                                              } else {
+                                                                controller
+                                                                    .open();
+                                                              }
+                                                            },
+                                                            onHover: onHover,
+                                                            child: Container(
+                                                              padding:
+                                                                  const EdgeInsets
+                                                                      .all(4),
+                                                              decoration:
+                                                                  BoxDecoration(
+                                                                color: Colors
+                                                                    .transparent,
+                                                                borderRadius:
+                                                                    BorderRadius
+                                                                        .circular(
+                                                                            8),
+                                                              ),
+                                                              child: Icon(
+                                                                Icons
+                                                                    .keyboard_arrow_down_rounded,
+                                                                size: 20,
+                                                                color: Colors
+                                                                    .grey[500],
+                                                              ),
+                                                            ),
+                                                          );
+                                                        },
+                                                        menuChildren: [
+                                                          if (context
+                                                                  .read<
+                                                                      PermissionBloc>()
+                                                                  .state
+                                                                  .menuIsSaveMap[
+                                                              13] ==
+                                                          1)
+                                                            (onHover) =>
+                                                                MultiLevelHoverMenu(
+                                                                  isSubMenu:
+                                                                      false,
+                                                                  title:
+                                                                      'Create Task',
+                                                                  onHoverChange:
+                                                                      (hovering) {
+                                                                    onHover(
+                                                                        hovering);
+                                                                  },
+                                                                  leadingIcon: const Icon(
+                                                                      Icons
+                                                                          .add_task,
+                                                                      size: 18,
+                                                                      color: Colors
+                                                                          .teal),
+                                                                  children: provider
+                                                                      .taskType
+                                                                      .where((taskType) =>
+                                                                          taskType
+                                                                              .manualCreation ==
+                                                                          1)
+                                                                      .map(
+                                                                          (taskType) {
+                                                                    final users = provider
+                                                                        .searchUserDetails
+                                                                        .where(
+                                                                            (user) {
+                                                                      return user
+                                                                              .departmentId
+                                                                              .toString() ==
+                                                                          taskType
+                                                                              .departmentIds
+                                                                              .toString();
+                                                                    }).toList();
+
+                                                                    if (users
+                                                                        .isEmpty) {
+                                                                      return MenuItemButton(
+                                                                        onPressed:
+                                                                            null,
+                                                                        child: Text(
+                                                                            taskType.taskTypeName),
+                                                                      );
+                                                                    }
+
+                                                                    return MultiLevelHoverMenu(
+                                                                      title: taskType
+                                                                          .taskTypeName,
+                                                                      children:
+                                                                          users.map(
+                                                                              (user) {
+                                                                        return MenuItemButton(
+                                                                          onPressed:
+                                                                              () {
+                                                                            _quickSaveTask(
+                                                                                task,
+                                                                                taskType,
+                                                                                user);
+                                                                          },
+                                                                          child:
+                                                                              Text(user.userDetailsName),
+                                                                        );
+                                                                      }).toList(),
+                                                                    );
+                                                                  }).toList(),
+                                                                ),
+                                                          if (context
+                                                                  .read<
+                                                                      PermissionBloc>()
+                                                                  .state
+                                                                  .menuIsEditMap[
+                                                              13] ==
+                                                          1)
+                                                            (onHover) =>
+                                                                MenuItemButton(
+                                                                  onHover:
+                                                                      onHover,
+                                                                  onPressed:
+                                                                      () async {
+                                                                    showDialog(
+                                                                      context:
+                                                                          context,
+                                                                      barrierDismissible:
+                                                                          false,
+                                                                      builder:
+                                                                          (BuildContext
+                                                                              context) {
+                                                                        return const Center(
+                                                                          child:
+                                                                              CircularProgressIndicator(),
+                                                                        );
+                                                                      },
+                                                                    );
+
+                                                                    context
+                                                                        .read<
+                                                                            LeadDetailsBloc>()
+                                                                        .add(FetchLeadDetailsEvent(
+                                                                            task.customerId.toString()));
+                                                                    if (!context
+                                                                        .mounted)
+                                                                      return;
+
+                                                                    context
+                                                                        .read<
+                                                                            LeadsBloc>()
+                                                                      ..add(SetSelectedCustomerIdEvent(
+                                                                          int.tryParse(task.customerId.toString()) ??
+                                                                              0))
+                                                                      ..add(
+                                                                          const LoadLeadDropdownsEvent());
+
+                                                                    Navigator.pop(
+                                                                        context); // Close loading dialog
+
+                                                                    showDialog(
+                                                                      context:
+                                                                          context,
+                                                                      builder:
+                                                                          (BuildContext
+                                                                              context) {
+                                                                        return const NewLeadDrawerWidget(
+                                                                          isEdit:
+                                                                              true,
+                                                                        );
+                                                                      },
+                                                                    );
+                                                                  },
+                                                                  child: Row(
+                                                                    children: [
+                                                                      Icon(
+                                                                          Icons
+                                                                              .edit,
+                                                                          size:
+                                                                              18,
+                                                                          color:
+                                                                              AppColors.navy),
+                                                                      const SizedBox(
+                                                                          width:
+                                                                              8),
+                                                                      const Text(
+                                                                          'Edit Lead'),
+                                                                    ],
+                                                                  ),
+                                                                ),
+                                                          if (context
+                                                                  .read<
+                                                                      PermissionBloc>()
+                                                                  .state
+                                                                  .menuIsEditMap[
+                                                              94] ==
+                                                          1)
+                                                            (onHover) =>
+                                                                MenuItemButton(
+                                                                  onHover:
+                                                                      onHover,
+                                                                  onPressed:
+                                                                      () {
+                                                                    context
+                                                                        .read<
+                                                                            LeadsBloc>()
+                                                                        .add(ConvertLeadEvent(
+                                                                            {'Customer_Id': task.customerId},
+                                                                            task.customerId.toString()));
+                                                                  },
+                                                                  child: Row(
+                                                                    children: [
+                                                                      Icon(
+                                                                          Icons
+                                                                              .sync,
+                                                                          size:
+                                                                              18,
+                                                                          color:
+                                                                              AppColors.success),
+                                                                      const SizedBox(
+                                                                          width:
+                                                                              8),
+                                                                      const Text(
+                                                                          'Convert'),
+                                                                    ],
+                                                                  ),
+                                                                ),
+                                                          if (context
+                                                                  .read<
+                                                                      PermissionBloc>()
+                                                                  .state
+                                                                  .menuIsSaveMap[
+                                                              16] ==
+                                                          1)
+                                                            (onHover) =>
+                                                                MenuItemButton(
+                                                                  onHover:
+                                                                      onHover,
+                                                                  onPressed:
+                                                                      () {
+                                                                    context
+                                                                        .read<
+                                                                            QuotationFormBloc>()
+                                                                        .clearQuotationDetails();
+                                                                    Navigator
+                                                                        .push(
+                                                                      context,
+                                                                      MaterialPageRoute(
+                                                                        builder:
+                                                                            (BuildContext context) =>
+                                                                                QuotationCreationWidget(
+                                                                          quotationId:
+                                                                              '0',
+                                                                          isEdit:
+                                                                              false,
+                                                                          customerId: task
+                                                                              .customerId
+                                                                              .toString(),
+                                                                        ),
+                                                                      ),
+                                                                    );
+                                                                  },
+                                                                  child: Row(
+                                                                    children: [
+                                                                      Icon(
+                                                                          Icons
+                                                                              .request_quote,
+                                                                          size:
+                                                                              18,
+                                                                          color:
+                                                                              AppColors.warning),
+                                                                      const SizedBox(
+                                                                          width:
+                                                                              8),
+                                                                      const Text(
+                                                                          'Quotation'),
+                                                                    ],
+                                                                  ),
+                                                                ),
+                                                          if (context
+                                                                  .read<
+                                                                      PermissionBloc>()
+                                                                  .state
+                                                                  .menuIsSaveMap[
+                                                              19] ==
+                                                          1)
+                                                            (onHover) =>
+                                                                MenuItemButton(
+                                                                  onHover:
+                                                                      onHover,
+                                                                  onPressed:
+                                                                      () {
+                                                                    showDialog(
+                                                                      context:
+                                                                          context,
+                                                                      builder: (BuildContext
+                                                                              context) =>
+                                                                          ImageUploadAlert(
+                                                                        customerId: task
+                                                                            .customerId
+                                                                            .toString(),
+                                                                      ),
+                                                                    );
+                                                                  },
+                                                                  child: Row(
+                                                                    children: [
+                                                                      Icon(
+                                                                          Icons
+                                                                              .description,
+                                                                          size:
+                                                                              18,
+                                                                          color:
+                                                                              AppColors.violet),
+                                                                      const SizedBox(
+                                                                          width:
+                                                                              8),
+                                                                      const Text(
+                                                                          'Document'),
+                                                                    ],
+                                                                  ),
+                                                                ),
+                                                          if (context
+                                                                  .read<
+                                                                      PermissionBloc>()
+                                                                  .state
+                                                                  .menuIsDeleteMap[
+                                                              13] ==
+                                                          1)
+                                                            (onHover) =>
+                                                                MenuItemButton(
+                                                                  onHover:
+                                                                      onHover,
+                                                                  onPressed:
+                                                                      () {
+                                                                    showDialog(
+                                                                      context:
+                                                                          context,
+                                                                      builder:
+                                                                          (BuildContext
+                                                                              context) {
+                                                                        return ConfirmationDialog(
+                                                                          title:
+                                                                              'Delete Task',
+                                                                          content:
+                                                                              'Are you sure you want to delete this task?',
+                                                                          onCancel: () =>
+                                                                              Navigator.pop(context),
+                                                                          onConfirm:
+                                                                              () async {
+                                                                            final taskForm =
+                                                                                context.read<TaskFormBloc>();
+                                                                            await taskForm.deleteTask(
+                                                                                task.taskId.toString(),
+                                                                                task.customerId.toString(),
+                                                                                context);
+                                                                          },
+                                                                        );
+                                                                      },
+                                                                    );
+                                                                  },
+                                                                ),
+                                                        ],
+                                                      ),
+                                                    ],
+                                                  ),
+                                                ),
+                                                TableWidget(
+                                                  width: 110,
+                                                  padding: const EdgeInsets.symmetric(
+                                                      vertical: 4.0, horizontal: 12.0),
+                                                  data: Tooltip(
+                                                    message: task.mobile,
+                                                    child: Text(
+                                                      task.mobile.isNotEmpty ? task.mobile : '-',
+                                                      overflow: TextOverflow.ellipsis,
+                                                      maxLines: 1,
+                                                      style: const TextStyle(
+                                                        fontSize: 13,
+                                                        color: AppColors.navy,
+                                                        fontWeight: FontWeight.w500,
+                                                      ),
+                                                    ),
+                                                  ),
+                                                ),
+                                                TableWidget(
+                                                  flex: 2,
+                                                  padding: const EdgeInsets
+                                                      .symmetric(
+                                                      vertical: 4.0,
+                                                      horizontal: 12.0),
+                                                  data: Tooltip(
+                                                    message:
+                                                        task.taskTypeName ?? '',
+                                                    child: Text(
+                                                      task.taskTypeName ?? '',
+                                                      overflow:
+                                                          TextOverflow.ellipsis,
+                                                      maxLines: 1,
+                                                      style: const TextStyle(
+                                                        fontSize: 13,
+                                                        color:
+                                                            AppColors.navy,
+                                                        fontWeight:
+                                                            FontWeight.w500,
+                                                      ),
+                                                    ),
+                                                  ),
+                                                ),
+                                                TableWidget(
+                                                  width: 150,
+                                                  padding: const EdgeInsets
+                                                      .symmetric(
+                                                      vertical: 4.0,
+                                                      horizontal: 12.0),
+                                                  data: Tooltip(
+                                                    message: provider
+                                                        .getEnquiryForNameById(
+                                                            task.enquiryForId,
+                                                            task.enquiryForName),
+                                                    child: Text(
+                                                      provider
+                                                          .getEnquiryForNameById(
+                                                              task.enquiryForId,
+                                                              task.enquiryForName),
+                                                      overflow:
+                                                          TextOverflow.ellipsis,
+                                                      maxLines: 1,
+                                                      style: const TextStyle(
+                                                        fontSize: 13,
+                                                        color:
+                                                            AppColors.navy,
+                                                        fontWeight:
+                                                            FontWeight.w500,
+                                                      ),
+                                                    ),
+                                                  ),
+                                                ),
+                                                TableWidget(
+                                                  flex: 2,
+                                                  padding: const EdgeInsets
+                                                      .symmetric(
+                                                      vertical: 4.0,
+                                                      horizontal: 12.0),
+                                                  data: Text(
+                                                    task.toUserName ?? '',
+                                                    overflow:
+                                                        TextOverflow.ellipsis,
+                                                    maxLines: 1,
+                                                    style: const TextStyle(
+                                                      fontSize: 13,
+                                                      color: AppColors.navy,
+                                                      fontWeight:
+                                                          FontWeight.w500,
+                                                    ),
+                                                  ),
+                                                ),
+                                                TableWidget(
+                                                  flex: 2,
+                                                  padding: const EdgeInsets
+                                                      .symmetric(
+                                                      vertical: 4.0,
+                                                      horizontal: 12.0),
+                                                  data: Tooltip(
+                                                    message:
+                                                        task.description ?? '',
+                                                    child: Text(
+                                                      task.description ?? '',
+                                                      overflow:
+                                                          TextOverflow.ellipsis,
+                                                      maxLines: 1,
+                                                      style: const TextStyle(
+                                                        fontSize: 13,
+                                                        color:
+                                                            AppColors.navy,
+                                                        fontWeight:
+                                                            FontWeight.w500,
+                                                      ),
+                                                    ),
+                                                  ),
+                                                ),
+                                                TableWidget(
+                                                  width: 110,
+                                                  padding: const EdgeInsets
+                                                      .symmetric(
+                                                      vertical: 4.0,
+                                                      horizontal: 12.0),
+                                                  data: Text(
+                                                    task.taskDate
+                                                        .toDayMonthYearFormat(),
+                                                    overflow:
+                                                        TextOverflow.ellipsis,
+                                                    maxLines: 1,
+                                                    style: const TextStyle(
+                                                      fontSize: 13,
+                                                      color: AppColors.navy,
+                                                      fontWeight:
+                                                          FontWeight.w500,
+                                                    ),
+                                                  ),
+                                                ),
+                                                TableWidget(
+                                                  width: 120,
+                                                  padding: const EdgeInsets
+                                                      .symmetric(
+                                                      vertical: 4.0,
+                                                      horizontal: 12.0),
+                                                  data: InkWell(
+                                                    onTap: () {
+                                                      reportsProvider
+                                                          .selectedTaskTypeIds
+                                                          .clear();
+                                                      reportsProvider
+                                                          .taskTypeModel
+                                                          .clear();
+                                                      if (task.customerName
+                                                          .isEmpty) {
+                                                        updateStatusDialogWithoutTask(
+                                                                task)
+                                                            .then((value) {
+                                                          if (value == true) {
+                                                            reportsProvider
+                                                                .goToPage(1);
+                                                            reportsProvider
+                                                                .searchTaskByCustomer(
+                                                                    context);
+                                                          }
+                                                        });
+                                                      } else {
+                                                        if (AppStyles
+                                                            .isWebScreen(
+                                                                context)) {
+                                                          statusDialog(task)
+                                                              .then((value) {
+                                                            if (value == true) {
+                                                              reportsProvider
+                                                                  .goToPage(1);
+                                                              reportsProvider
+                                                                  .searchTaskByCustomer(
+                                                                      context);
+                                                            }
+                                                          });
+                                                        } else {
+                                                          statusDialogMobile(
+                                                                  task)
+                                                              .then((value) {
+                                                            if (value == true) {
+                                                              reportsProvider
+                                                                  .goToPage(1);
+                                                              reportsProvider
+                                                                  .searchTaskByCustomer(
+                                                                      context);
+                                                            }
+                                                          });
+                                                        }
+                                                      }
+                                                    },
+                                                    child: Container(
+                                                      height: 30,
+                                                      decoration: BoxDecoration(
+                                                        borderRadius:
+                                                            BorderRadius
+                                                                .circular(30),
+                                                        color: (task.colorCode ?? AppColors.navy)
+                                                            .withValues(alpha: 0.2),
+                                                      ),
+                                                      child: Center(
+                                                        child: Padding(
+                                                          padding:
+                                                              const EdgeInsets
+                                                                  .symmetric(
+                                                                  horizontal:
+                                                                      10,
+                                                                  vertical: 6),
+                                                          child: Text(
+                                                            task.taskStatusName,
+                                                            overflow:
+                                                                TextOverflow
+                                                                    .ellipsis,
+                                                            maxLines: 1,
+                                                            style: TextStyle(
+                                                              fontSize: 13,
+                                                              fontWeight:
+                                                                  FontWeight
+                                                                      .w600,
+                                                              color: task.colorCode ?? AppColors.navy,
+                                                            ),
+                                                          ),
+                                                        ),
+                                                      ),
+                                                    ),
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                        );
+                                      }
+                                    },
+                                  ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              )
+          ],
+        ),
+      ),
+      bottomNavigationBar:
+          buildResponsivePaginationControls(context, reportsProvider),
+      floatingActionButton: reportsProvider.isFilter &&
+              !AppStyles.isWebScreen(context)
+          ? Padding(
+              padding: const EdgeInsets.only(bottom: 32),
+              child: SizedBox(
+                height: 40,
+                child: FloatingActionButton.extended(
+                  heroTag: 'apply_task_filter_fab',
+                  backgroundColor: AppColors.darkGreen,
+                  onPressed: () {
+                    reportsProvider.setFilterState(false);
+                    searchProvider.stopSearch();
+                    reportsProvider.goToPage(1);
+                    reportsProvider.searchTaskByCustomer(context,
+                        isShowLoader: false);
+                  },
+                  icon: const Icon(Icons.check, color: AppColors.surfaceLight, size: 18),
+                  label: const Text(
+                    'APPLY',
+                    style: TextStyle(
+                      color: AppColors.surfaceLight,
+                      fontSize: 12,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ),
+              ),
+            )
+          : null,
+    );
+  }
+
+  Widget buildResponsivePaginationControls(
+      BuildContext context, TaskPageBloc reportsProvider) {
+    // Check if mobile
+    if (!AppStyles.isWebScreen(context)) {
+      return SizedBox();
+      // Container(
+      //   height: 60,
+      //   padding: const EdgeInsets.all(10.0),
+      //   child: Row(
+      //     mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      //     children: [
+      //       // CustomText(
+      //       //   "Page ${reportsProvider.pageIndex} of ${reportsProvider.totalPages}",
+      //       //   fontSize: 12,
+      //       //   color: AppColors.textGrey4,
+      //       //   fontWeight: FontWeight.w500,
+      //       // ),
+      //       CustomText(
+      //         "Total Tasks: ${reportsProvider.totalSize}",
+      //         fontSize: 12,
+      //         color: AppColors.textGrey4,
+      //         fontWeight: FontWeight.w500,
+      //       ),
+      //     ],
+      //   ),
+      // );
+    }
+
+    return _buildPaginationControls(context, reportsProvider);
+  }
+
+  Widget _buildPaginationControls(
+      BuildContext context, TaskPageBloc reportsProvider) {
+    final int currentPage = reportsProvider.pageIndex;
+    final int totalPages = reportsProvider.totalPages;
+    final int totalSize = reportsProvider.totalSize;
+    final int pageSize = reportsProvider.pageSize ?? 10;
+
+    final int startItem = ((currentPage - 1) * pageSize) + 1;
+    final int endItem = (currentPage * pageSize) > totalSize
+        ? totalSize
+        : (currentPage * pageSize);
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 6),
+      decoration: const BoxDecoration(
+        color: AppColors.surfaceLight,
+        border: Border(
+          top: BorderSide(color: AppColors.surfaceLight),
+        ),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              "Showing $startItem-$endItem of $totalSize",
+              style: const TextStyle(
+                fontSize: 12,
+                color: AppColors.navy,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ),
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              IconButton(
+                onPressed: currentPage > 1
+                    ? () {
+                        reportsProvider.goToPage(currentPage - 1);
+                        reportsProvider.searchTaskByCustomer(context);
+                      }
+                    : null,
+                icon: const Icon(Icons.chevron_left, size: 20),
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(),
+                color: currentPage > 1
+                    ? AppColors.warning
+                    : AppColors.navy,
+                tooltip: "Previous",
+              ),
+              const SizedBox(width: 16),
+              Text(
+                "Page $currentPage of $totalPages",
+                style: const TextStyle(
+                  fontSize: 12,
+                  color: AppColors.navy,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+              const SizedBox(width: 16),
+              IconButton(
+                onPressed: currentPage < totalPages
+                    ? () {
+                        reportsProvider.goToPage(currentPage + 1);
+                        reportsProvider.searchTaskByCustomer(context);
+                      }
+                    : null,
+                icon: const Icon(Icons.chevron_right, size: 20),
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(),
+                color: currentPage < totalPages
+                    ? AppColors.warning
+                    : AppColors.navy,
+                tooltip: "Next",
+              ),
+            ],
+          ),
+          const Expanded(
+            child: SizedBox(),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<bool?> updateStatusDialogWithoutTask(TaskReportModel task) {
+    return showDialog<bool>(
+      context: context,
+      builder: (BuildContext context) {
+        final screenSize = MediaQuery.of(context).size;
+        final isSmallScreen = screenSize.width < 600;
+        final theme = Theme.of(context);
+        final Future<List<TaskTypeStatusItem>> statusOptionsFuture =
+            getStatusType(context, task.taskTypeId.toString());
+        final reportsProvider =
+            context.read<TaskPageBloc>();
+
+        return Dialog(
+          backgroundColor: AppColors.surfaceLight,
+          elevation: 0,
+          insetPadding: EdgeInsets.symmetric(
+              horizontal: isSmallScreen ? 16 : 40, vertical: 24),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(4.0),
+          ),
+          child: Container(
+            constraints: const BoxConstraints(
+              maxWidth: 480,
+              maxHeight: 520,
+            ),
+            decoration: BoxDecoration(
+              color: AppColors.surfaceLight,
+              borderRadius: BorderRadius.circular(4.0),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 20, 20, 12),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'Update Status',
+                        style: TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.bold,
+                          color: AppColors.navy,
+                        ),
+                      ),
+                      const Spacer(),
+                      Flexible(
+                        child: Wrap(
+                          spacing: 6,
+                          runSpacing: 4,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          alignment: WrapAlignment.end,
+                          children: [
+                            Text(
+                              'Task:',
+                              style: TextStyle(
+                                fontSize: 13,
+                                color: AppColors.greyMid,
+                              ),
+                            ),
+                            Text(
+                              task.taskTypeName ?? '',
+                              style: const TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.bold,
+                                color: AppColors.navy,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Flexible(
+                  child: FutureBuilder<List<TaskTypeStatusItem>>(
+                    future: statusOptionsFuture,
+                    builder: (contextBuilder, snapshot) {
+                      if (snapshot.connectionState == ConnectionState.waiting) {
+                        return const Padding(
+                          padding: EdgeInsets.symmetric(vertical: 40.0),
+                          child: Center(child: CircularProgressIndicator()),
+                        );
+                      } else if (snapshot.hasError ||
+                          !snapshot.hasData ||
+                          snapshot.data!.isEmpty) {
+                        return const Padding(
+                          padding: EdgeInsets.all(24.0),
+                          child: Center(
+                              child: Text('Error loading status options')),
+                        );
+                      } else {
+                        final statusOptions = snapshot.data!;
+                        TaskTypeStatusItem defaultStatus =
+                            statusOptions.firstWhere(
+                          (status) => status.statusId == task.taskStatusId,
+                          orElse: () => statusOptions.first,
+                        );
+
+                        final ValueNotifier<TaskTypeStatusItem>
+                            selectedStatus = ValueNotifier(defaultStatus);
+                        final ValueNotifier<bool> isSaving =
+                            ValueNotifier(false);
+                        WidgetsBinding.instance.addPostFrameCallback((_) {
+                          reportsProvider.clearDescription();
+                        });
+
+                        Widget formFields = Container(
+                          padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Padding(
+                                padding: const EdgeInsets.only(bottom: 8),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    const Text('Select Status',
+                                        style: TextStyle(
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w500,
+                                            color: AppColors.navy)),
+                                    const SizedBox(height: 8),
+                                    ValueListenableBuilder<TaskTypeStatusItem>(
+                                      valueListenable: selectedStatus,
+                                      builder: (context, value, _) {
+                                        return Wrap(
+                                          spacing: 8,
+                                          runSpacing: 8,
+                                          children: statusOptions.map((status) {
+                                            bool isSelected = value.statusId ==
+                                                status.statusId;
+                                            return _buildCustomStatusChip(
+                                              status: status,
+                                              isSelected: isSelected,
+                                              onTap: () {
+                                                selectedStatus.value = status;
+                                              },
+                                            );
+                                          }).toList(),
+                                        );
+                                      },
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(height: 6),
+                              ValueListenableBuilder<TaskTypeStatusItem>(
+                                valueListenable: selectedStatus,
+                                builder: (ctx, status, child) {
+                                  bool showDate = status.followup == 1;
+                                  if (!showDate) {
+                                    return const SizedBox.shrink();
+                                  }
+                                  return Padding(
+                                    padding: const EdgeInsets.only(bottom: 12),
+                                    child: dateFollowUpWidget(),
+                                  );
+                                },
+                              ),
+                              const SizedBox(height: 4),
+                              Text('Add Notes',
+                                  style: TextStyle(
+                                      fontSize: 12,
+                                      color: AppColors.greyMid,
+                                      fontWeight: FontWeight.w500,
+                                      letterSpacing: 0.3)),
+                              const SizedBox(height: 6),
+                              Container(
+                                decoration: BoxDecoration(
+                                  color: AppColors.surfaceLight,
+                                  borderRadius: BorderRadius.circular(4),
+                                  border: Border.all(
+                                      color: AppColors.surfaceMuted, width: 1),
+                                ),
+                                child: TextField(
+                                  controller:
+                                      reportsProvider.descriptionController,
+                                  maxLines: 3,
+                                  minLines: 2,
+                                  decoration: InputDecoration(
+                                    contentPadding: const EdgeInsets.symmetric(
+                                        horizontal: 14, vertical: 12),
+                                    border: InputBorder.none,
+                                    hintText: 'Enter notes here...',
+                                    hintStyle: TextStyle(
+                                        fontSize: 13,
+                                        color: AppColors.surfaceMuted),
+                                  ),
+                                  style: const TextStyle(
+                                      fontSize: 14, color: AppColors.navy),
+                                ),
+                              ),
+                              const SizedBox(height: 20),
+                            ],
+                          ),
+                        );
+
+                        return Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Flexible(
+                              child: SingleChildScrollView(
+                                child: formFields,
+                              ),
+                            ),
+                            Container(
+                              padding:
+                                  const EdgeInsets.fromLTRB(20, 16, 20, 20),
+                              decoration: const BoxDecoration(
+                                border: Border(
+                                  top: BorderSide(color: AppColors.silver),
+                                ),
+                              ),
+                              child: ValueListenableBuilder<bool>(
+                                valueListenable: isSaving,
+                                builder: (ctx, saving, child) {
+                                  return Row(
+                                    mainAxisAlignment: MainAxisAlignment.end,
+                                    children: [
+                                      OutlinedButton(
+                                        onPressed: saving
+                                            ? null
+                                            : () =>
+                                                Navigator.pop(context, false),
+                                        style: OutlinedButton.styleFrom(
+                                          padding: const EdgeInsets.symmetric(
+                                              horizontal: 24, vertical: 12),
+                                          side: const BorderSide(
+                                              color: AppColors.silver),
+                                          shape: RoundedRectangleBorder(
+                                              borderRadius:
+                                                  BorderRadius.circular(4)),
+                                        ),
+                                        child: const Text('Cancel',
+                                            style: TextStyle(
+                                                color: AppColors.navy,
+                                                fontWeight: FontWeight.w700)),
+                                      ),
+                                      const SizedBox(width: 12),
+                                      ElevatedButton(
+                                        onPressed: saving
+                                            ? null
+                                            : () async {
+                                                isSaving.value = true;
+                                                try {
+                                                  bool isSuccess =
+                                                      await reportsProvider
+                                                          .changeTaskStatus(
+                                                    context,
+                                                    selectedStatus.value,
+                                                    task.taskId,
+                                                    task.locationTracking == 1
+                                                        ? await reportsProvider
+                                                            .getCurrentLocation()
+                                                        : null,
+                                                  );
+                                                  if (isSuccess) {
+                                                    Navigator.of(context)
+                                                        .pop(true);
+                                                  } else {
+                                                    isSaving.value = false;
+                                                    ScaffoldMessenger.of(
+                                                            context)
+                                                        .showSnackBar(
+                                                      const SnackBar(
+                                                          content: Text(
+                                                              'Failed to update status')),
+                                                    );
+                                                  }
+                                                } catch (e) {
+                                                  isSaving.value = false;
+                                                }
+                                              },
+                                        style: ElevatedButton.styleFrom(
+                                          padding: const EdgeInsets.symmetric(
+                                              horizontal: 32, vertical: 12),
+                                          shape: RoundedRectangleBorder(
+                                              borderRadius:
+                                                  BorderRadius.circular(4)),
+                                          backgroundColor:
+                                              AppColors.navy,
+                                          foregroundColor: AppColors.surfaceLight,
+                                          elevation: 0,
+                                        ),
+                                        child: saving
+                                            ? const SizedBox(
+                                                width: 20,
+                                                height: 20,
+                                                child: CircularProgressIndicator(
+                                                    strokeWidth: 2,
+                                                    valueColor:
+                                                        AlwaysStoppedAnimation<
+                                                                Color>(
+                                                            AppColors.surfaceLight)))
+                                            : const Text('Save',
+                                                style: TextStyle(
+                                                    fontWeight:
+                                                        FontWeight.w700)),
+                                      ),
+                                    ],
+                                  );
+                                },
+                              ),
+                            ),
+                          ],
+                        );
+                      }
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Future statusDialogMobile(TaskReportModel task) {
+    return Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (context) => ProcessFlowDialog(task: task),
+      ),
+    );
+  }
+
+  void _showWebFormDialog(
+      BuildContext context, FormModel form, TaskReportModel task) {
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (context) => Dialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 600),
+          child: CustomFormFillerView(
+            form: form,
+            taskId: task.taskId,
+            customerId: task.customerId,
+            taskTypeId: task.taskTypeId.toString(),
+            enquiryForId: task.enquiryForId,
+            formDataDetailsId: form.instanceId?.toString(),
+            onSaved: () {
+              // Any specific refresh logic for TaskPage if needed?
+            },
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future statusDialog(TaskReportModel task) {
+    return showDialog<bool>(
+      context: context,
+      builder: (BuildContext context) {
+        final theme = Theme.of(context);
+        final isSmallScreen = MediaQuery.of(context).size.width < 600;
+
+        // Create a future to fetch the status options
+        final Future<List<TaskTypeStatusItem>> statusOptionsFuture =
+            getStatusType(context, task.taskTypeId.toString());
+
+        return Dialog(
+          backgroundColor: AppColors.surfaceLight,
+          elevation: 0,
+          insetPadding: EdgeInsets.symmetric(
+              horizontal: isSmallScreen ? 16 : 40, vertical: 24),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(4.0),
+          ),
+          child: Container(
+            constraints: const BoxConstraints(
+              maxWidth: 900,
+              maxHeight: 600,
+              minHeight: 600,
+              minWidth: 900,
+            ),
+            decoration: BoxDecoration(
+              color: AppColors.surfaceLight,
+              borderRadius: BorderRadius.circular(4.0),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(24, 20, 24, 14),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      const Text(
+                        'Update Status',
+                        style: TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.bold,
+                          color: AppColors.navy,
+                        ),
+                      ),
+                      const SizedBox(width: 16),
+                      Expanded(
+                        child: SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.center,
+                            children: [
+                              Text(
+                                'Task:',
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  color: AppColors.greyMid,
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              Text(
+                                task.taskTypeName ?? '',
+                                style: const TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.bold,
+                                  color: AppColors.navy,
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              Text(
+                                'for',
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  color: AppColors.greyMid,
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              InkWell(
+                                onTap: () {
+                                  context.push(
+                                      '${CustomerDetailsScreen.route}${task.customerId.toString()}/${'true'}');
+                                },
+                                child: Text(
+                                  task.customerName,
+                                  style: const TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.bold,
+                                    color: AppColors.navy,
+                                    decoration: TextDecoration.underline,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Expanded(
+                  child: FutureBuilder<List<TaskTypeStatusItem>>(
+                    future: statusOptionsFuture,
+                    builder: (contextBuilder, snapshot) {
+                      if (snapshot.connectionState == ConnectionState.waiting) {
+                        return Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 40.0),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const CircularProgressIndicator(),
+                              const SizedBox(height: 16),
+                              Text(
+                                'Loading status options...',
+                                style: TextStyle(
+                                  color: theme.textTheme.bodyMedium?.color,
+                                ),
+                              ),
+                            ],
+                          ),
+                        );
+                      } else if (snapshot.hasError ||
+                          !snapshot.hasData ||
+                          snapshot.data!.isEmpty) {
+                        return Padding(
+                          padding: const EdgeInsets.all(24.0),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(Icons.error_outline,
+                                  color: AppColors.error, size: 48),
+                              const SizedBox(height: 16),
+                              Text(
+                                'Error loading status options',
+                                style:
+                                    TextStyle(color: theme.colorScheme.error),
+                              ),
+                              const SizedBox(height: 24),
+                              ElevatedButton(
+                                onPressed: () {
+                                  Navigator.of(context).pop();
+                                },
+                                child: const Text('Close'),
+                              ),
+                            ],
+                          ),
+                        );
+                      } else {
+                        final statusOptions = snapshot.data!;
+                        TaskTypeStatusItem defaultStatus =
+                            statusOptions.firstWhere(
+                          (status) => status.statusId == task.taskStatusId,
+                          orElse: () => statusOptions.first,
+                        );
+
+                        int statusId = defaultStatus.statusId ?? 0;
+                        int tasktypeId = defaultStatus.taskTypeId ?? 0;
+                        int customerId = task.customerId ?? 0;
+                        int enquiryForId = task.enquiryForId ?? 0;
+                        final reportsProvider = context.read<TaskPageBloc>();
+
+                        WidgetsBinding.instance.addPostFrameCallback((_) {
+                          reportsProvider.fetchTaskTypes(tasktypeId, statusId,
+                              customerId, enquiryForId, context);
+                          reportsProvider.clearDescription();
+
+                          // Also fetch forms for this customer
+                          context.read<FormSettingsBloc>()
+                            ..add(LoadCustomerFormDataEvent(
+                              customerId: task.customerId.toString(),
+                            ))
+                            ..add(const FetchAvailableFieldsEvent());
+
+                          // Pre-fill Description and Follow-Up Date if available
+                          reportsProvider.descriptionController.clear();
+                          if (task.nextFollowupDate != null &&
+                              task.nextFollowupDate!.isNotEmpty) {
+                            try {
+                              DateTime parsedDate =
+                                  DateTime.parse(task.nextFollowupDate!);
+                              reportsProvider.followUpDateController.text =
+                                  DateFormat('dd MMM yyyy').format(parsedDate);
+                            } catch (e) {
+                              reportsProvider.followUpDateController.text =
+                                  task.nextFollowupDate!;
+                            }
+                          } else {
+                            reportsProvider.followUpDateController.clear();
+                          }
+                        });
+
+                        final ValueNotifier<TaskTypeStatusItem>
+                            selectedStatus = ValueNotifier(defaultStatus);
+                        final ValueNotifier<bool> isSaving =
+                            ValueNotifier(false);
+
+                        Widget formFields = Container(
+                          padding: const EdgeInsets.fromLTRB(20, 10, 20, 0),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              // Row 1: Current Status Dropdown
+                              // Row 1: Current Status Chips Selection
+                              Padding(
+                                padding: const EdgeInsets.only(bottom: 8),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    const Text('Select Status',
+                                        style: TextStyle(
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.w500,
+                                            color: AppColors.navy)),
+                                    const SizedBox(height: 8),
+                                    ValueListenableBuilder<TaskTypeStatusItem>(
+                                      valueListenable: selectedStatus,
+                                      builder: (context, value, _) {
+                                        return Wrap(
+                                          spacing: 12,
+                                          runSpacing: 12,
+                                          children: statusOptions.map((status) {
+                                            bool isSelected = value.statusId ==
+                                                status.statusId;
+                                            return _buildCustomStatusChip(
+                                              status: status,
+                                              isSelected: isSelected,
+                                              onTap: () async {
+                                                selectedStatus.value = status;
+                                                int sId = status.statusId ?? 0;
+                                                int tId =
+                                                    status.taskTypeId ?? 0;
+                                                await reportsProvider
+                                                    .fetchTaskTypes(
+                                                        tId,
+                                                        sId,
+                                                        customerId,
+                                                        enquiryForId,
+                                                        context);
+                                              },
+                                            );
+                                          }).toList(),
+                                        );
+                                      },
+                                    ),
+                                  ],
+                                ),
+                              ),
+
+                              // CustomField
+                              BlocBuilder<TaskPageBloc, TaskPageState>(builder: (context, _) { final reportsProvider = context.watch<TaskPageBloc>();
+                                  if (reportsProvider
+                                      .showCustomFields.isEmpty) {
+                                    return const SizedBox.shrink();
+                                  }
+
+                                  return Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      const SizedBox(height: 24),
+                                      Text(
+                                        'CUSTOM FIELDS',
+                                        style: TextStyle(
+                                          fontSize: 13,
+                                          color: AppColors.greyMid,
+                                          fontWeight: FontWeight.w500,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 12),
+                                      CustomFieldSectionWidget(
+                                        key:
+                                            customFieldTaskStatusKey, // Make sure this GlobalKey is defined
+                                        customFields:
+                                            reportsProvider.showCustomFields,
+                                        controllerKey:
+                                            'task_status_${task.taskId}', // Unique key
+                                        showEditButton: false,
+                                        enabled: true,
+                                        showMore: false,
+                                        onFieldValuesChanged: (values) {
+                                          // Optional: You can also handle here if needed
+                                          reportsProvider
+                                              .fetchTaskTypesWithCustomFields(
+                                                  selectedStatus.value.taskTypeId ?? 0,
+                                                  selectedStatus.value.statusId ?? 0,
+                                                  customerId,
+                                                  enquiryForId,
+                                                  context);
+                                        },
+                                      ),
+                                    ],
+                                  );
+                                },
+                              ),
+                              const SizedBox(height: 20),
+
+                              // Row 2: New Task + Department
+                              BlocBuilder<TaskPageBloc, TaskPageState>(builder: (context, _) { final reportsProvider = context.watch<TaskPageBloc>();
+                                  if (reportsProvider.taskTypeModel.isEmpty) {
+                                    return const SizedBox.shrink();
+                                  }
+                                  return Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Container(
+                                        decoration: BoxDecoration(
+                                          color: AppColors.surfaceLight,
+                                          borderRadius:
+                                              BorderRadius.circular(4),
+                                          border: Border.all(
+                                              color: AppColors.surfaceMuted),
+                                        ),
+                                        child: Column(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            Padding(
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                      horizontal: 16,
+                                                      vertical: 8),
+                                              child: Row(
+                                                mainAxisAlignment:
+                                                    MainAxisAlignment
+                                                        .spaceBetween,
+                                                children: [
+                                                  Text('New Task',
+                                                      style: TextStyle(
+                                                          fontSize: 13,
+                                                          color: Colors
+                                                              .grey.shade600,
+                                                          fontWeight:
+                                                              FontWeight.w500)),
+                                                  Text('Department',
+                                                      style: TextStyle(
+                                                          fontSize: 13,
+                                                          color: Colors
+                                                              .grey.shade600,
+                                                          fontWeight:
+                                                              FontWeight.w500)),
+                                                ],
+                                              ),
+                                            ),
+                                            const Divider(height: 1),
+                                            ListView.builder(
+                                              padding: EdgeInsets.zero,
+                                              shrinkWrap: true,
+                                              physics:
+                                                  const NeverScrollableScrollPhysics(),
+                                              itemCount: reportsProvider
+                                                  .taskTypeModel.length,
+                                              itemBuilder: (context, index) {
+                                                final taskItem = reportsProvider
+                                                    .taskTypeModel[index];
+                                                bool selected = reportsProvider
+                                                    .selectedTaskTypeIds
+                                                    .contains(taskItem
+                                                        .taskTypeId
+                                                        .toString());
+                                                return InkWell(
+                                                  onTap: () {
+                                                    reportsProvider
+                                                        .toggleTaskTypeSelection(
+                                                            taskItem.taskTypeId
+                                                                .toString());
+                                                  },
+                                                  child: Padding(
+                                                    padding: const EdgeInsets
+                                                        .symmetric(
+                                                        horizontal: 16,
+                                                        vertical: 10),
+                                                    child: Row(
+                                                      mainAxisAlignment:
+                                                          MainAxisAlignment
+                                                              .spaceBetween,
+                                                      children: [
+                                                        Row(
+                                                          children: [
+                                                            Container(
+                                                              width: 18,
+                                                              height: 18,
+                                                              decoration:
+                                                                  BoxDecoration(
+                                                                color: selected
+                                                                    ? AppColors
+                                                                        .darkGreen
+                                                                    : Colors
+                                                                        .white,
+                                                                borderRadius:
+                                                                    BorderRadius
+                                                                        .circular(
+                                                                            4),
+                                                                border: Border.all(
+                                                                    color: selected
+                                                                        ? AppColors
+                                                                            .darkGreen
+                                                                        : Colors
+                                                                            .grey
+                                                                            .shade400),
+                                                              ),
+                                                              child: selected
+                                                                  ? const Icon(
+                                                                      Icons
+                                                                          .check,
+                                                                      size: 14,
+                                                                      color: Colors
+                                                                          .white)
+                                                                  : null,
+                                                            ),
+                                                            const SizedBox(
+                                                                width: 10),
+                                                            Text(
+                                                                taskItem.taskTypeName ??
+                                                                    '',
+                                                                style: const TextStyle(
+                                                                    fontSize:
+                                                                        14,
+                                                                    fontWeight:
+                                                                        FontWeight
+                                                                            .w500)),
+                                                          ],
+                                                        ),
+                                                        Text(
+                                                            taskItem.departmentName ??
+                                                                '',
+                                                            style: TextStyle(
+                                                                fontSize: 13,
+                                                                color: Colors
+                                                                    .grey
+                                                                    .shade700)),
+                                                      ],
+                                                    ),
+                                                  ),
+                                                );
+                                              },
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                      const SizedBox(height: 10),
+                                    ],
+                                  );
+                                },
+                              ),
+
+                              // Row 3: Follow-up Date + Pending Docs
+                              ValueListenableBuilder<TaskTypeStatusItem>(
+                                valueListenable: selectedStatus,
+                                builder: (ctx, status, child) {
+                                  return BlocBuilder<TaskPageBloc, TaskPageState>(builder: (context, _) { final reportsProvider = context.watch<TaskPageBloc>();
+                                      bool showDate = status.followup == 1;
+                                      bool hasDocs = reportsProvider
+                                          .documentTypeModel.isNotEmpty;
+                                      bool hasMandatory =
+                                          reportsProvider.statusData.isNotEmpty;
+                                      bool showRightList =
+                                          hasDocs || hasMandatory;
+
+                                      Widget leftSide = showDate
+                                          ? dateFollowUpWidget()
+                                          : const SizedBox.shrink();
+
+                                      Widget rightSide = showRightList
+                                          ? Column(
+                                              crossAxisAlignment:
+                                                  CrossAxisAlignment.start,
+                                              children: [
+                                                Text('Pending Documents',
+                                                    style: TextStyle(
+                                                        fontSize: 13,
+                                                        color: Colors
+                                                            .grey.shade600,
+                                                        fontWeight:
+                                                            FontWeight.w500)),
+                                                const SizedBox(height: 4),
+                                                Container(
+                                                  width: double.infinity,
+                                                  padding:
+                                                      const EdgeInsets.all(8),
+                                                  decoration: BoxDecoration(
+                                                    color: AppColors.surfaceLight,
+                                                    borderRadius:
+                                                        BorderRadius.circular(
+                                                            4),
+                                                    border: Border.all(
+                                                        color: Colors
+                                                            .grey.shade300),
+                                                  ),
+                                                  child: Column(
+                                                    crossAxisAlignment:
+                                                        CrossAxisAlignment
+                                                            .start,
+                                                    children: [
+                                                      if (hasDocs)
+                                                        ...reportsProvider
+                                                            .documentTypeModel
+                                                            .map(
+                                                                (dynamic doc) =>
+                                                                    Padding(
+                                                                      padding: const EdgeInsets
+                                                                          .symmetric(
+                                                                          vertical:
+                                                                              4),
+                                                                      child:
+                                                                          Row(
+                                                                        mainAxisAlignment:
+                                                                            MainAxisAlignment.spaceBetween,
+                                                                        children: [
+                                                                          Expanded(
+                                                                            child:
+                                                                                Text(doc?.documentTypeName ?? '', style: const TextStyle(fontSize: 13)),
+                                                                          ),
+                                                                          InkWell(
+                                                                            onTap:
+                                                                                () async {
+                                                                              await showDialog(
+                                                                                barrierDismissible: false,
+                                                                                context: context,
+                                                                                builder: (context) => ImageUploadAlert(
+                                                                                  customerId: task.customerId.toString(),
+                                                                                  initialDocumentTypeId: doc?.documentTypeId,
+                                                                                  initialDocumentTypeName: doc?.documentTypeName,
+                                                                                ),
+                                                                              );
+                                                                              // Refresh data after upload
+                                                                              int sId = selectedStatus.value.statusId ?? 0;
+                                                                              int tId = selectedStatus.value.taskTypeId ?? 0;
+                                                                              int cId = task.customerId ?? 0;
+                                                                              int eId = task.enquiryForId ?? 0;
+                                                                              reportsProvider.fetchTaskTypes(tId, sId, cId, eId, context);
+                                                                            },
+                                                                            child:
+                                                                                Container(
+                                                                              padding: const EdgeInsets.all(4),
+                                                                              decoration: BoxDecoration(
+                                                                                color: AppColors.darkGreen.withValues(alpha: 0.1),
+                                                                                borderRadius: BorderRadius.circular(4),
+                                                                              ),
+                                                                              child: Icon(
+                                                                                Icons.upload_rounded,
+                                                                                size: 16,
+                                                                                color: AppColors.darkGreen,
+                                                                              ),
+                                                                            ),
+                                                                          ),
+                                                                        ],
+                                                                      ),
+                                                                    )),
+                                                      if (hasMandatory)
+                                                        ...reportsProvider
+                                                            .statusData
+                                                            .asMap()
+                                                            .entries
+                                                            .map((e) => Padding(
+                                                                  padding: const EdgeInsets
+                                                                      .symmetric(
+                                                                      vertical:
+                                                                          4),
+                                                                  child: Text(
+                                                                      '${e.key + 1 + (hasDocs ? reportsProvider.documentTypeModel.length : 0)}. ${e.value.taskTypeName}-${e.value.requiredStatuses}',
+                                                                      style: const TextStyle(
+                                                                          fontSize:
+                                                                              13)),
+                                                                )),
+                                                    ],
+                                                  ),
+                                                ),
+                                              ],
+                                            )
+                                          : const SizedBox.shrink();
+
+                                      if (!showDate && !showRightList) {
+                                        return const SizedBox.shrink();
+                                      }
+
+                                      if (isSmallScreen) {
+                                        return Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            if (showDate) ...[
+                                              leftSide,
+                                              const SizedBox(height: 10)
+                                            ],
+                                            if (showRightList) ...[
+                                              rightSide,
+                                              const SizedBox(height: 10)
+                                            ],
+                                          ],
+                                        );
+                                      } else {
+                                        return Padding(
+                                          padding:
+                                              const EdgeInsets.only(bottom: 10),
+                                          child: IntrinsicHeight(
+                                            child: Row(
+                                              crossAxisAlignment:
+                                                  CrossAxisAlignment.start,
+                                              children: [
+                                                if (showDate)
+                                                  Expanded(child: leftSide),
+                                                if (showDate && showRightList)
+                                                  const SizedBox(width: 16),
+                                                if (showRightList)
+                                                  Expanded(child: rightSide),
+                                                if (!showRightList && showDate)
+                                                  const Expanded(
+                                                      child: SizedBox()),
+                                              ],
+                                            ),
+                                          ),
+                                        );
+                                      }
+                                    },
+                                  );
+                                },
+                              ),
+
+                              // Row 4: Description text area
+                              Text('Description',
+                                  style: TextStyle(
+                                      fontSize: 12,
+                                      color: AppColors.greyMid,
+                                      fontWeight: FontWeight.w500,
+                                      letterSpacing: 0.3)),
+                              const SizedBox(height: 6),
+                              Container(
+                                decoration: BoxDecoration(
+                                  color: AppColors.surfaceLight,
+                                  borderRadius: BorderRadius.circular(4),
+                                  border: Border.all(
+                                      color: AppColors.surfaceMuted, width: 1),
+                                ),
+                                child: TextField(
+                                  controller: context
+                                      .read<TaskPageBloc>()
+                                      .descriptionController,
+                                  maxLines: 3,
+                                  minLines: 2,
+                                  decoration: InputDecoration(
+                                    contentPadding: const EdgeInsets.symmetric(
+                                        horizontal: 14, vertical: 12),
+                                    border: InputBorder.none,
+                                    hintText: 'Enter notes here...',
+                                    hintStyle: TextStyle(
+                                        color: AppColors.surfaceMuted,
+                                        fontSize: 13),
+                                  ),
+                                  style: const TextStyle(
+                                      fontSize: 14, color: AppColors.navy),
+                                ),
+                              ),
+                              const SizedBox(height: 20),
+                              BlocBuilder<FormSettingsBloc, FormSettingsState>(
+                                builder: (context, formProvider) {
+                                  if (formProvider.isLoading) {
+                                    return const Padding(
+                                      padding:
+                                          EdgeInsets.symmetric(vertical: 20),
+                                      child: Center(
+                                        child: CircularProgressIndicator(
+                                          strokeWidth: 2,
+                                        ),
+                                      ),
+                                    );
+                                  }
+                                  final rawForms =
+                                      formProvider.forms.where((form) {
+                                    return form.id.isNotEmpty &&
+                                        form.id != '0' &&
+                                        form.name.isNotEmpty;
+                                  }).toList();
+
+                                  // Deduplicate locally to ensure "One button per form type"
+                                  // We prefer the "Definition" (instanceId == null) so the button opens a fresh form.
+                                  final Map<String, FormModel> uniqueForms = {};
+                                  for (var f in rawForms) {
+                                    if (!uniqueForms.containsKey(f.id)) {
+                                      uniqueForms[f.id] = f;
+                                    } else if (f.instanceId == null &&
+                                        uniqueForms[f.id]!.instanceId != null) {
+                                      uniqueForms[f.id] = f;
+                                    }
+                                  }
+                                  final validForms =
+                                      uniqueForms.values.toList();
+
+                                  if (validForms.isEmpty) {
+                                    return const SizedBox.shrink();
+                                  }
+                                  return Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text('FORMS',
+                                          style: TextStyle(
+                                              fontSize: 11,
+                                              color: AppColors.greyMid,
+                                              fontWeight: FontWeight.w500,
+                                              letterSpacing: 0.3)),
+                                      const SizedBox(height: 6),
+                                      Wrap(
+                                        spacing: 8.0,
+                                        runSpacing: 8.0,
+                                        children: validForms.map((form) {
+                                          return InkWell(
+                                            onTap: () {
+                                              _showWebFormDialog(
+                                                  context, form, task);
+                                            },
+                                            borderRadius:
+                                                BorderRadius.circular(4),
+                                            child: Container(
+                                              width: 180,
+                                              padding: const EdgeInsets.all(8),
+                                              decoration: BoxDecoration(
+                                                color: AppColors.surfaceLight,
+                                                borderRadius:
+                                                    BorderRadius.circular(4),
+                                                border: Border.all(
+                                                  color: AppColors.surfaceMuted,
+                                                  width: 1,
+                                                ),
+                                              ),
+                                              child: Row(
+                                                mainAxisSize: MainAxisSize.min,
+                                                children: [
+                                                  Container(
+                                                    padding:
+                                                        const EdgeInsets.all(6),
+                                                    decoration: BoxDecoration(
+                                                      color: const Color(
+                                                          0xFFEEF2F6),
+                                                      borderRadius:
+                                                          BorderRadius.circular(
+                                                              4),
+                                                    ),
+                                                    child: const Icon(
+                                                      Icons
+                                                          .description_outlined,
+                                                      color: AppColors.navy,
+                                                      size: 16,
+                                                    ),
+                                                  ),
+                                                  const SizedBox(width: 8),
+                                                  Expanded(
+                                                    child: Column(
+                                                      crossAxisAlignment:
+                                                          CrossAxisAlignment
+                                                              .start,
+                                                      mainAxisSize:
+                                                          MainAxisSize.min,
+                                                      children: [
+                                                        const Text(
+                                                          "1",
+                                                          style: TextStyle(
+                                                            fontSize: 13,
+                                                            fontWeight:
+                                                                FontWeight.bold,
+                                                            color: Color(
+                                                                0xFF1E293B),
+                                                          ),
+                                                        ),
+                                                        Text(
+                                                          form.name.isNotEmpty
+                                                              ? form.name
+                                                              : "Attached Form",
+                                                          style: TextStyle(
+                                                            fontSize: 11,
+                                                            fontWeight:
+                                                                FontWeight.w500,
+                                                            color: Colors
+                                                                .grey.shade700,
+                                                          ),
+                                                          maxLines: 1,
+                                                          overflow: TextOverflow
+                                                              .ellipsis,
+                                                        ),
+                                                      ],
+                                                    ),
+                                                  ),
+                                                ],
+                                              ),
+                                            ),
+                                          );
+                                        }).toList(),
+                                      ),
+                                      const SizedBox(height: 12),
+                                    ],
+                                  );
+                                },
+                              ),
+                            ],
+                          ),
+                        );
+
+                        return Column(
+                          children: [
+                            Expanded(
+                              child: SingleChildScrollView(
+                                child: formFields,
+                              ),
+                            ),
+
+                            // Row 5: Action buttons aligned to right
+                            ValueListenableBuilder<bool>(
+                              valueListenable: isSaving,
+                              builder: (ctx, saving, child) {
+                                return Container(
+                                  padding:
+                                      const EdgeInsets.fromLTRB(20, 12, 20, 20),
+                                  decoration: BoxDecoration(
+                                    border: Border(
+                                        top: BorderSide(
+                                            color: AppColors.surfaceSubtle)),
+                                  ),
+                                  child: Row(
+                                    mainAxisAlignment: MainAxisAlignment.end,
+                                    children: [
+                                      Wrap(
+                                        spacing: 12,
+                                        runSpacing: 12,
+                                        alignment: WrapAlignment.end,
+                                        crossAxisAlignment:
+                                            WrapCrossAlignment.center,
+                                        children: [
+                                          OutlinedButton.icon(
+                                            icon: const Icon(Icons.history,
+                                                size: 16,
+                                                color: AppColors.navy),
+                                            label: const Text("View History",
+                                                style: TextStyle(
+                                                    color: AppColors.navy,
+                                                    fontWeight:
+                                                        FontWeight.w700)),
+                                            style: OutlinedButton.styleFrom(
+                                              side: const BorderSide(
+                                                  color: AppColors.silver),
+                                              shape: RoundedRectangleBorder(
+                                                  borderRadius:
+                                                      BorderRadius.circular(4)),
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                      horizontal: 20,
+                                                      vertical: 14),
+                                            ),
+                                            onPressed: () async {
+                                              final provider =
+                                                  context.read<TaskPageBloc>();
+                                              await provider.fetchTaskHistory(
+                                                  task.userDetailsId ?? 0,
+                                                  task.taskId ?? 0);
+                                              showDialog(
+                                                context: context,
+                                                builder: (_) {
+                                                  return AlertDialog(
+                                                    backgroundColor:
+                                                        AppColors.surfaceLight,
+                                                    shape:
+                                                        RoundedRectangleBorder(
+                                                      borderRadius:
+                                                          BorderRadius.circular(
+                                                              4),
+                                                    ),
+                                                    title: Row(
+                                                      children: [
+                                                        Text(
+                                                          "Task History",
+                                                          style: GoogleFonts
+                                                              .plusJakartaSans(
+                                                            fontSize: 18,
+                                                            fontWeight:
+                                                                FontWeight.w500,
+                                                            color: AppColors
+                                                                .textBlack,
+                                                          ),
+                                                        ),
+                                                        const Spacer(),
+                                                        IconButton(
+                                                          onPressed: () {
+                                                            Navigator.pop(
+                                                                context);
+                                                          },
+                                                          icon: const Icon(
+                                                              Icons.close),
+                                                        )
+                                                      ],
+                                                    ),
+                                                    content: Container(
+                                                      color: AppColors.surfaceLight,
+                                                      width: 500,
+                                                      height: 400,
+                                                      child: BlocBuilder<
+                                                          TaskPageBloc, TaskPageState>(
+                                                        builder: (_, __) {
+                                                          final provider = context
+                                                              .watch<
+                                                                  TaskPageBloc>();
+                                                          if (provider
+                                                              .isHistoryLoading) {
+                                                            return const Center(
+                                                              child:
+                                                                  CircularProgressIndicator(),
+                                                            );
+                                                          }
+                                                          if (provider
+                                                              .taskHistoryList
+                                                              .isEmpty) {
+                                                            return Center(
+                                                              child: Text(
+                                                                "No history found.",
+                                                                style: GoogleFonts
+                                                                    .plusJakartaSans(
+                                                                  color: Colors
+                                                                          .grey[
+                                                                      500],
+                                                                  fontSize: 14,
+                                                                ),
+                                                              ),
+                                                            );
+                                                          }
+                                                          return ListView
+                                                              .builder(
+                                                            itemCount: provider
+                                                                .taskHistoryList
+                                                                .length,
+                                                            itemBuilder:
+                                                                (_, index) {
+                                                              final item = provider
+                                                                      .taskHistoryList[
+                                                                  index];
+                                                              return Card(
+                                                                color: Colors
+                                                                    .white,
+                                                                elevation: 0,
+                                                                shape:
+                                                                    RoundedRectangleBorder(
+                                                                  borderRadius:
+                                                                      BorderRadius
+                                                                          .circular(
+                                                                              4),
+                                                                  side: const BorderSide(
+                                                                      color: Color(
+                                                                          0xFFE2E8F0)),
+                                                                ),
+                                                                margin:
+                                                                    const EdgeInsets
+                                                                        .only(
+                                                                        bottom:
+                                                                            12),
+                                                                child: Padding(
+                                                                  padding:
+                                                                      const EdgeInsets
+                                                                          .all(
+                                                                          12),
+                                                                  child: Column(
+                                                                    crossAxisAlignment:
+                                                                        CrossAxisAlignment
+                                                                            .start,
+                                                                    children: [
+                                                                      Row(
+                                                                        mainAxisAlignment:
+                                                                            MainAxisAlignment.spaceBetween,
+                                                                        children: [
+                                                                          Container(
+                                                                            padding:
+                                                                                const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                                                                            decoration:
+                                                                                BoxDecoration(
+                                                                              color: AppColors.surfaceLight,
+                                                                              borderRadius: BorderRadius.circular(4),
+                                                                            ),
+                                                                            child:
+                                                                                Text(
+                                                                              item.statusName ?? '',
+                                                                              style: GoogleFonts.plusJakartaSans(
+                                                                                fontSize: 11,
+                                                                                fontWeight: FontWeight.w700,
+                                                                                color: AppColors.navy,
+                                                                              ),
+                                                                            ),
+                                                                          ),
+                                                                          Text(
+                                                                            item.entryDate ??
+                                                                                '',
+                                                                            style:
+                                                                                GoogleFonts.plusJakartaSans(
+                                                                              fontSize: 11,
+                                                                              color: AppColors.greyMid,
+                                                                              fontWeight: FontWeight.w500,
+                                                                            ),
+                                                                          ),
+                                                                        ],
+                                                                      ),
+                                                                      const SizedBox(
+                                                                          height:
+                                                                              8),
+                                                                      Text(
+                                                                        item.description ??
+                                                                            '',
+                                                                        style: GoogleFonts
+                                                                            .plusJakartaSans(
+                                                                          fontSize:
+                                                                              13,
+                                                                          color:
+                                                                              AppColors.navy,
+                                                                          height:
+                                                                              1.5,
+                                                                        ),
+                                                                      ),
+                                                                      const SizedBox(
+                                                                          height:
+                                                                              8),
+                                                                      Row(
+                                                                        children: [
+                                                                          const Icon(
+                                                                              Icons.person_outline,
+                                                                              size: 14,
+                                                                              color: AppColors.greyMid),
+                                                                          const SizedBox(
+                                                                              width: 4),
+                                                                          Text(
+                                                                            item.byUserName ??
+                                                                                '',
+                                                                            style:
+                                                                                GoogleFonts.plusJakartaSans(
+                                                                              fontSize: 11,
+                                                                              fontWeight: FontWeight.w500,
+                                                                              color: AppColors.navy,
+                                                                            ),
+                                                                          ),
+                                                                        ],
+                                                                      ),
+                                                                    ],
+                                                                  ),
+                                                                ),
+                                                              );
+                                                            },
+                                                          );
+                                                        },
+                                                      ),
+                                                    ),
+                                                    actions: [
+                                                      CustomElevatedButton(
+                                                        buttonText: 'Close',
+                                                        onPressed: () {
+                                                          Navigator.pop(
+                                                              context);
+                                                        },
+                                                        radius: 4,
+                                                        backgroundColor:
+                                                            AppColors
+                                                                .whiteColor,
+                                                        borderColor:
+                                                            const Color(
+                                                                0xFFE2E8F0),
+                                                        textColor: const Color(
+                                                            0xFF64748B),
+                                                      ),
+                                                    ],
+                                                  );
+                                                },
+                                              );
+                                            },
+                                          ),
+                                          OutlinedButton(
+                                            onPressed: saving
+                                                ? null
+                                                : () {
+                                                    Navigator.of(context)
+                                                        .pop(false);
+                                                  },
+                                            style: OutlinedButton.styleFrom(
+                                              side: const BorderSide(
+                                                  color: AppColors.silver),
+                                              shape: RoundedRectangleBorder(
+                                                  borderRadius:
+                                                      BorderRadius.circular(4)),
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                      horizontal: 20,
+                                                      vertical: 12),
+                                            ),
+                                            child: const Text("Cancel",
+                                                style: TextStyle(
+                                                    color: AppColors.navy,
+                                                    fontWeight:
+                                                        FontWeight.w500)),
+                                          ),
+                                          ElevatedButton(
+                                            onPressed: saving
+                                                ? null
+                                                : () async {
+                                                    final provider = context
+                                                        .read<TaskPageBloc>();
+                                                    if (provider.statusData
+                                                        .isNotEmpty) {
+                                                      List<String>
+                                                          incompleteStatuses =
+                                                          provider.statusData
+                                                              .map((status) =>
+                                                                  "${status.taskTypeName}-${status.requiredStatuses}")
+                                                              .toList();
+                                                      showDialog(
+                                                        context: context,
+                                                        builder: (BuildContext
+                                                            context) {
+                                                          return AlertDialog(
+                                                            shape: RoundedRectangleBorder(
+                                                                borderRadius:
+                                                                    BorderRadius
+                                                                        .circular(
+                                                                            4)),
+                                                            titlePadding:
+                                                                const EdgeInsets
+                                                                    .fromLTRB(
+                                                                    24,
+                                                                    24,
+                                                                    24,
+                                                                    8),
+                                                            contentPadding:
+                                                                const EdgeInsets
+                                                                    .fromLTRB(
+                                                                    24,
+                                                                    0,
+                                                                    24,
+                                                                    16),
+                                                            actionsPadding:
+                                                                const EdgeInsets
+                                                                    .symmetric(
+                                                                    horizontal:
+                                                                        16,
+                                                                    vertical:
+                                                                        10),
+                                                            title: Row(
+                                                              children: [
+                                                                Icon(
+                                                                    Icons
+                                                                        .warning_amber_rounded,
+                                                                    color: AppColors
+                                                                        .darkGreen),
+                                                                const SizedBox(
+                                                                    width: 10),
+                                                                const Text(
+                                                                    "Required Status Incomplete",
+                                                                    style: TextStyle(
+                                                                        fontWeight:
+                                                                            FontWeight
+                                                                                .bold,
+                                                                        fontSize:
+                                                                            20)),
+                                                              ],
+                                                            ),
+                                                            content: Container(
+                                                              width: 450,
+                                                              constraints:
+                                                                  const BoxConstraints(
+                                                                      maxWidth:
+                                                                          400,
+                                                                      maxHeight:
+                                                                          700),
+                                                              child: ListView(
+                                                                shrinkWrap:
+                                                                    true,
+                                                                children: [
+                                                                  const Text(
+                                                                      "Any one of the following required statuses must be completed for the corresponding task before saving:",
+                                                                      style: TextStyle(
+                                                                          fontSize:
+                                                                              16)),
+                                                                  const SizedBox(
+                                                                      height:
+                                                                          10),
+                                                                  ...incompleteStatuses
+                                                                      .map((s) =>
+                                                                          Padding(
+                                                                            padding:
+                                                                                const EdgeInsets.only(bottom: 8.0),
+                                                                            child:
+                                                                                Row(
+                                                                              children: [
+                                                                                const Icon(Icons.error_outline, color: AppColors.error, size: 18),
+                                                                                const SizedBox(width: 8),
+                                                                                Expanded(child: Text(s)),
+                                                                              ],
+                                                                            ),
+                                                                          )),
+                                                                ],
+                                                              ),
+                                                            ),
+                                                            actions: [
+                                                              TextButton(
+                                                                style: TextButton
+                                                                    .styleFrom(
+                                                                  foregroundColor:
+                                                                      Colors
+                                                                          .white,
+                                                                  backgroundColor:
+                                                                      AppColors
+                                                                          .darkGreen,
+                                                                  shape: RoundedRectangleBorder(
+                                                                      borderRadius:
+                                                                          BorderRadius.circular(
+                                                                              4)),
+                                                                  padding: const EdgeInsets
+                                                                      .symmetric(
+                                                                      horizontal:
+                                                                          20,
+                                                                      vertical:
+                                                                          10),
+                                                                ),
+                                                                onPressed: () =>
+                                                                    Navigator.of(
+                                                                            context)
+                                                                        .pop(),
+                                                                child:
+                                                                    const Text(
+                                                                        "OK"),
+                                                              ),
+                                                            ],
+                                                          );
+                                                        },
+                                                      );
+                                                      return;
+                                                    }
+
+                                                    if (provider
+                                                        .documentTypeModel
+                                                        .isEmpty) {
+                                                      isSaving.value = true;
+                                                      try {
+                                                        bool isSuccess = await provider
+                                                            .changeTaskStatus(
+                                                                context,
+                                                                selectedStatus
+                                                                    .value,
+                                                                task.taskId,
+                                                                task.locationTracking ==
+                                                                        1
+                                                                    ? await provider
+                                                                        .getCurrentLocation()
+                                                                    : null);
+
+                                                        if (!context.mounted) {
+                                                          return;
+                                                        }
+
+                                                        if (isSuccess) {
+                                                          Navigator.pop(
+                                                              context, true);
+                                                          ScaffoldMessenger.of(
+                                                                  context)
+                                                              .showSnackBar(
+                                                                  const SnackBar(
+                                                                      content: Text(
+                                                                          "Task status updated successfully")));
+                                                        } else {
+                                                          isSaving.value =
+                                                              false;
+                                                          ScaffoldMessenger.of(
+                                                                  context)
+                                                              .showSnackBar(
+                                                                  const SnackBar(
+                                                                      content: Text(
+                                                                          "Failed to update status")));
+                                                        }
+                                                      } catch (e) {
+                                                        if (!context.mounted) {
+                                                          return;
+                                                        }
+                                                        isSaving.value = false;
+                                                        ScaffoldMessenger.of(
+                                                                context)
+                                                            .showSnackBar(
+                                                                const SnackBar(
+                                                                    content: Text(
+                                                                        "Server timeout. Try again")));
+                                                      }
+                                                    } else {
+                                                      showDialog(
+                                                        context: context,
+                                                        builder: (BuildContext
+                                                            context) {
+                                                          return AlertDialog(
+                                                            shape: RoundedRectangleBorder(
+                                                                borderRadius:
+                                                                    BorderRadius
+                                                                        .circular(
+                                                                            4)),
+                                                            titlePadding:
+                                                                const EdgeInsets
+                                                                    .fromLTRB(
+                                                                    24,
+                                                                    24,
+                                                                    24,
+                                                                    8),
+                                                            contentPadding:
+                                                                const EdgeInsets
+                                                                    .fromLTRB(
+                                                                    24,
+                                                                    0,
+                                                                    24,
+                                                                    16),
+                                                            actionsPadding:
+                                                                const EdgeInsets
+                                                                    .symmetric(
+                                                                    horizontal:
+                                                                        16,
+                                                                    vertical:
+                                                                        10),
+                                                            title: Row(
+                                                              children: [
+                                                                Icon(
+                                                                    Icons
+                                                                        .warning_amber_rounded,
+                                                                    color: AppColors
+                                                                        .darkGreen),
+                                                                const SizedBox(
+                                                                    width: 10),
+                                                                const Text(
+                                                                    "Unable to Save",
+                                                                    style: TextStyle(
+                                                                        fontWeight:
+                                                                            FontWeight
+                                                                                .bold,
+                                                                        fontSize:
+                                                                            20)),
+                                                              ],
+                                                            ),
+                                                            content: const Text(
+                                                                "Documents Not Uploaded",
+                                                                style: TextStyle(
+                                                                    fontSize:
+                                                                        16)),
+                                                            actions: [
+                                                              TextButton(
+                                                                style: TextButton
+                                                                    .styleFrom(
+                                                                  foregroundColor:
+                                                                      Colors
+                                                                          .white,
+                                                                  backgroundColor:
+                                                                      AppColors
+                                                                          .darkGreen,
+                                                                  shape: RoundedRectangleBorder(
+                                                                      borderRadius:
+                                                                          BorderRadius.circular(
+                                                                              4)),
+                                                                  padding: const EdgeInsets
+                                                                      .symmetric(
+                                                                      horizontal:
+                                                                          20,
+                                                                      vertical:
+                                                                          10),
+                                                                ),
+                                                                onPressed: () =>
+                                                                    Navigator.of(
+                                                                            context)
+                                                                        .pop(),
+                                                                child:
+                                                                    const Text(
+                                                                        "OK"),
+                                                              ),
+                                                            ],
+                                                          );
+                                                        },
+                                                      );
+                                                    }
+                                                  },
+                                            style: ElevatedButton.styleFrom(
+                                              backgroundColor:
+                                                  AppColors.navy,
+                                              foregroundColor: AppColors.surfaceLight,
+                                              elevation: 0,
+                                              shape: RoundedRectangleBorder(
+                                                  borderRadius:
+                                                      BorderRadius.circular(4)),
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                      horizontal: 28,
+                                                      vertical: 14),
+                                            ),
+                                            child: saving
+                                                ? const SizedBox(
+                                                    width: 16,
+                                                    height: 16,
+                                                    child: CircularProgressIndicator(
+                                                        strokeWidth: 2,
+                                                        valueColor:
+                                                            AlwaysStoppedAnimation<
+                                                                    Color>(
+                                                                AppColors.surfaceLight)),
+                                                  )
+                                                : const Text('Save',
+                                                    style: TextStyle(
+                                                        fontWeight:
+                                                            FontWeight.w700)),
+                                          ),
+                                        ],
+                                      ),
+                                    ],
+                                  ),
+                                );
+                              },
+                            ),
+                          ],
+                        );
+                      }
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  // Function to fetch status options from API
+
+  Future<List<TaskTypeStatusItem>> getStatusType(
+      BuildContext ctx, String taskTypeId) async {
+    return sl<DropDownRepository>().getStatusByTaskTypeId(taskTypeId, '3');
+  }
+
+  void onClickTopButton(BuildContext context) {
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (contextx) => BlocBuilder<TaskPageBloc, TaskPageState>(builder: (contextx, _) { final reportsProvider = context.watch<TaskPageBloc>();
+          return AlertDialog(
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(4),
+            ),
+            contentPadding: const EdgeInsets.all(10),
+            content: SingleChildScrollView(
+              child: Padding(
+                padding: const EdgeInsets.all(20.0),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Center(
+                      child: Text(
+                        'Choose Date',
+                        style: TextStyle(
+                            fontSize: 18, fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                    const SizedBox(height: 15),
+                    Wrap(
+                      spacing: 12,
+                      runSpacing: 12,
+                      children: List<Widget>.generate(dateButtonTitles.length,
+                          (index) {
+                        String title = dateButtonTitles[index];
+                        return ActionChip(
+                          onPressed: () {
+                            reportsProvider.setDateFilter(title);
+                            reportsProvider.selectDateFilterOption(index);
+                          },
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(4),
+                          ),
+                          label: Text(title),
+                          backgroundColor:
+                              reportsProvider.selectedDateFilterIndex == index
+                                  ? AppColors.primaryBlue
+                                  : AppColors.surfaceLight,
+                          labelStyle: TextStyle(
+                            color:
+                                reportsProvider.selectedDateFilterIndex == index
+                                    ? AppColors.surfaceLight
+                                    : AppColors.ink,
+                          ),
+                        );
+                      }),
+                    ),
+                    const SizedBox(height: 15),
+                    const Text(
+                      'Pick a date',
+                      style:
+                          TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                    ),
+                    const SizedBox(height: 15),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            readOnly: true,
+                            onTap: () =>
+                                reportsProvider.selectDate(context, true),
+                            decoration: InputDecoration(
+                              border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(4),
+                              ),
+                              hintText: reportsProvider.fromDate != null
+                                  ? '${reportsProvider.fromDate!.toLocal()}'
+                                      .split(' ')[0]
+                                  : 'From',
+                              suffixIcon: const Icon(Icons.calendar_month),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: TextField(
+                            readOnly: true,
+                            onTap: () =>
+                                reportsProvider.selectDate(context, false),
+                            decoration: InputDecoration(
+                              border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(4),
+                              ),
+                              hintText: reportsProvider.toDate != null
+                                  ? '${reportsProvider.toDate!.toLocal()}'
+                                      .split(' ')[0]
+                                  : 'To',
+                              suffixIcon: const Icon(Icons.calendar_month),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 15),
+                    SizedBox(
+                      width: double.infinity,
+                      height: 40,
+                      child: TextButton(
+                        onPressed: () {
+                          Navigator.pop(context);
+
+                          reportsProvider.formatDate();
+
+                          print(reportsProvider.formattedFromDate);
+                          print(reportsProvider.formattedToDate);
+
+                          String status =
+                              reportsProvider.selectedStatus.toString();
+                          String assignedTo =
+                              reportsProvider.selectedUser.toString();
+                          String fromDate = reportsProvider.formattedFromDate;
+                          String toDate = reportsProvider.formattedToDate;
+                          String taskType =
+                              reportsProvider.selectedTaskType.toString();
+                          print(
+                              'Selected Status: $status, Selected From Date: $fromDate,Selected To Date: $toDate');
+                          reportsProvider.setTaskSearchCriteria(
+                            reportsProvider.Search,
+                            fromDate,
+                            toDate,
+                            status,
+                            assignedTo,
+                            taskType,
+                            reportsProvider.enquiryForS,
+                          );
+                          reportsProvider.goToPage(1);
+                          reportsProvider.searchTaskByCustomer(context);
+                        },
+                        style: ElevatedButton.styleFrom(
+                          shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(4)),
+                          backgroundColor: AppColors.primaryBlue,
+                          foregroundColor: AppColors.surfaceLight,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 16,
+                            vertical: 12,
+                          ),
+                        ),
+                        child: const Text(
+                          'Apply',
+                        ),
+                      ),
+                    ),
+                    const SizedBox(
+                      height: 10,
+                    ),
+                    SizedBox(
+                      width: double.infinity,
+                      height: 40,
+                      child: TextButton(
+                        onPressed: () {
+                          Navigator.pop(context);
+                          reportsProvider.selectDateFilterOption(null);
+                          String status =
+                              reportsProvider.selectedStatus.toString();
+                          String assignedTo =
+                              reportsProvider.selectedUser.toString();
+                          String fromDate = '';
+                          String toDate = '';
+                          String taskType =
+                              reportsProvider.selectedTaskType.toString();
+                          print(
+                              'Selected Status: $status, Selected From Date: $fromDate,Selected To Date: $toDate');
+                          reportsProvider.setTaskSearchCriteria(
+                            reportsProvider.Search,
+                            fromDate,
+                            toDate,
+                            status,
+                            assignedTo,
+                            taskType,
+                            reportsProvider.enquiryForS,
+                          );
+                          reportsProvider.goToPage(1);
+                          reportsProvider.searchTaskByCustomer(context);
+                        },
+                        style: ElevatedButton.styleFrom(
+                          shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(4)),
+                          backgroundColor: AppColors.textRed.withValues(alpha: 0.1),
+                          foregroundColor: AppColors.textRed,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 16,
+                            vertical: 12,
+                          ),
+                        ),
+                        child: const Text(
+                          'Clear',
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  List<String> dateButtonTitles = [
+    'Yesterday',
+    'Today',
+    'Tomorrow',
+    'This Week',
+    'This Month',
+  ];
+
+  Widget dateFollowUpWidget() {
+    final taskProvider = context.read<TaskPageBloc>();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          'Follow-up Date',
+          style: TextStyle(
+            fontSize: 12,
+            fontWeight: FontWeight.w500,
+            color: AppColors.greyMid,
+            letterSpacing: 0.3,
+          ),
+        ),
+        const SizedBox(height: 6),
+        InkWell(
+          onTap: () async {
+            final DateTime? picked = await showDatePicker(
+              context: context,
+              initialDate: DateTime.now(),
+              firstDate: DateTime.now(),
+              lastDate: DateTime.now().add(const Duration(days: 365)),
+            );
+            if (picked != null) {
+              taskProvider.followUpDateController.text =
+                  DateFormat('dd MMM yyyy').format(picked);
+            }
+          },
+          borderRadius: BorderRadius.circular(4),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            decoration: BoxDecoration(
+              color: AppColors.surfaceLight,
+              borderRadius: BorderRadius.circular(4),
+              border: Border.all(color: AppColors.surfaceMuted, width: 1),
+            ),
+            child: Row(
+              children: [
+                const Icon(Icons.calendar_today_outlined,
+                    size: 14, color: AppColors.navy),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: ValueListenableBuilder<TextEditingValue>(
+                    valueListenable: taskProvider.followUpDateController,
+                    builder: (_, val, __) {
+                      final hasDate = val.text.isNotEmpty;
+                      return Text(
+                        hasDate ? val.text : 'DD MMM YYYY',
+                        style: TextStyle(
+                          fontSize: 13,
+                          color: hasDate
+                              ? AppColors.navy
+                              : AppColors.surfaceMuted,
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildLogo(String displayLogo) {
+    if (displayLogo.isEmpty) {
+      return Image.asset(
+        AppStyles.logo(),
+        height: 40,
+        fit: BoxFit.contain,
+        errorBuilder: (context, error, stackTrace) => const SizedBox.shrink(),
+      );
+    }
+    if (displayLogo.startsWith('http')) {
+      return Image.network(
+        displayLogo,
+        height: 40,
+        fit: BoxFit.contain,
+        errorBuilder: (context, error, stackTrace) => Image.asset(
+          AppStyles.logo(),
+          height: 40,
+          fit: BoxFit.contain,
+          errorBuilder: (context, error, stackTrace) => const SizedBox.shrink(),
+        ),
+      );
+    } else {
+      return Image.asset(
+        displayLogo,
+        height: 40,
+        fit: BoxFit.contain,
+        errorBuilder: (context, error, stackTrace) => Image.asset(
+          AppStyles.logo(),
+          height: 40,
+          fit: BoxFit.contain,
+          errorBuilder: (context, error, stackTrace) => const SizedBox.shrink(),
+        ),
+      );
+    }
+  }
+
+  Widget _buildHeaderPill(IconData icon, String label) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      decoration: BoxDecoration(
+        color: AppColors.surfaceSubtle.withValues(alpha: 0.5),
+        borderRadius: BorderRadius.circular(4),
+        border: Border.all(color: AppColors.surfaceMuted, width: 0.5),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 12, color: AppColors.slate),
+          const SizedBox(width: 4),
+          Text(
+            label,
+            style: TextStyle(
+              fontSize: 12,
+              color: AppColors.slate,
+              fontWeight: FontWeight.w500,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildCustomStatusChip({
+    required TaskTypeStatusItem status,
+    required bool isSelected,
+    required VoidCallback onTap,
+  }) {
+    final Color statusColor = Color(int.tryParse(
+            (status.colorCode ?? '').replaceFirst('#', '0xFF')) ??
+        0xFF3B82F6);
+
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(4),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 200),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+        decoration: BoxDecoration(
+          color: isSelected ? statusColor : statusColor.withValues(alpha: 0.05),
+          borderRadius: BorderRadius.circular(4),
+          border: Border.all(
+            color: statusColor,
+            width: 1.5,
+          ),
+          boxShadow: isSelected
+              ? [
+                  BoxShadow(
+                    color: statusColor.withValues(alpha: 0.3),
+                    blurRadius: 8,
+                    offset: const Offset(0, 4),
+                  )
+                ]
+              : [],
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              isSelected ? Icons.check_circle : Icons.radio_button_unchecked,
+              color: isSelected ? AppColors.surfaceLight : statusColor,
+              size: 12,
+            ),
+            const SizedBox(width: 4),
+            Text(
+              status.statusName ?? '',
+              style: TextStyle(
+                color: isSelected ? AppColors.surfaceLight : statusColor,
+                fontWeight: FontWeight.w500,
+                fontSize: 12,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _HoverMenuAnchor extends StatefulWidget {
+  final Widget Function(
+      BuildContext, MenuController, void Function(bool), Widget?) builder;
+  final List<Widget Function(void Function(bool))> menuChildren;
+
+  const _HoverMenuAnchor({
+    required this.builder,
+    required this.menuChildren,
+  });
+
+  @override
+  State<_HoverMenuAnchor> createState() => _HoverMenuAnchorState();
+}
+
+class _HoverMenuAnchorState extends State<_HoverMenuAnchor> {
+  final MenuController _controller = MenuController();
+  Timer? _hoverTimer;
+
+  void _updateHover(bool isIn) {
+    _hoverTimer?.cancel();
+    if (isIn) {
+      _hoverTimer = Timer(const Duration(milliseconds: 150), () {
+        if (mounted && !_controller.isOpen) {
+          _controller.open();
+        }
+      });
+    } else {
+      _hoverTimer = Timer(const Duration(milliseconds: 200), () {
+        if (mounted && _controller.isOpen) {
+          _controller.close();
+        }
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _hoverTimer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return MouseRegion(
+      onEnter: (_) => _updateHover(true),
+      onExit: (_) => _updateHover(false),
+      child: MenuAnchor(
+        controller: _controller,
+        alignmentOffset: const Offset(-20, 0),
+        style: MenuStyle(
+          padding:
+              WidgetStateProperty.all(const EdgeInsets.symmetric(vertical: 8)),
+          backgroundColor: WidgetStateProperty.all(AppColors.surfaceLight),
+          elevation: WidgetStateProperty.all(8),
+          shadowColor: WidgetStateProperty.all(AppColors.ink.withValues(alpha: 0.3)),
+          shape: WidgetStateProperty.all(
+            RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
+          ),
+        ),
+        menuChildren: widget.menuChildren.map((childBuilder) {
+          return childBuilder((hovering) => _updateHover(hovering));
+        }).toList(),
+        builder: (context, controller, child) {
+          return widget.builder(context, controller, _updateHover, child);
+        },
+      ),
+    );
+  }
+}

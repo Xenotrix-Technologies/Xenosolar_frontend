@@ -1,0 +1,2410 @@
+import 'dart:convert';
+import 'dart:developer';
+import 'dart:typed_data';
+
+import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:freezed_annotation/freezed_annotation.dart';
+import 'package:printing/printing.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:universal_html/html.dart' as html;
+import 'package:xeno_crm_flutter/application/settings/settings_bloc.dart';
+import 'package:xeno_crm_flutter/constants/app_colors.dart';
+import 'package:xeno_crm_flutter/domain/leads/repositories/leads_repository.dart';
+import 'package:xeno_crm_flutter/infrastructure/core/api_client.dart';
+import 'package:xeno_crm_flutter/infrastructure/core/api_config.dart';
+import 'package:xeno_crm_flutter/infrastructure/core/cloudflare_upload.dart';
+import 'package:xeno_crm_flutter/infrastructure/customers/models/added_multi_item.dart';
+import 'package:xeno_crm_flutter/infrastructure/customers/models/bill_of_material_model.dart';
+import 'package:xeno_crm_flutter/infrastructure/customers/models/commercial_item_model.dart';
+import 'package:xeno_crm_flutter/infrastructure/customers/models/get_quotation_master_id_model.dart'
+    as ql;
+import 'package:xeno_crm_flutter/infrastructure/customers/models/item_model.dart';
+import 'package:xeno_crm_flutter/infrastructure/customers/models/item_settings_model.dart';
+import 'package:xeno_crm_flutter/infrastructure/customers/models/maintenance_model.dart';
+import 'package:xeno_crm_flutter/infrastructure/customers/models/production_chart_item.dart';
+import 'package:xeno_crm_flutter/infrastructure/customers/models/quotaion_list_model.dart';
+import 'package:xeno_crm_flutter/infrastructure/customers/models/quotation_field_model.dart';
+import 'package:xeno_crm_flutter/infrastructure/customers/models/quotation_type_model.dart';
+import 'package:xeno_crm_flutter/infrastructure/customers/models/scope_of_work_model.dart';
+import 'package:xeno_crm_flutter/infrastructure/customers/models/structure_material_model.dart';
+import 'package:xeno_crm_flutter/infrastructure/leads/models/custom_field_by_status.dart';
+import 'package:xeno_crm_flutter/infrastructure/leads/models/lead_details_model.dart';
+import 'package:xeno_crm_flutter/presentation/widgets/common/global_loader.dart';
+import 'package:xeno_crm_flutter/presentation/widgets/home/custom_field_section_widget.dart';
+
+part 'quotation_form_bloc.freezed.dart';
+
+@freezed
+sealed class QuotationFormEvent with _$QuotationFormEvent {
+  const factory QuotationFormEvent.refresh() = _Refresh;
+}
+
+@freezed
+abstract class QuotationFormState with _$QuotationFormState {
+  const factory QuotationFormState({
+    @Default(0) int revision,
+  }) = _QuotationFormState;
+}
+
+class QuotationFormBloc extends Bloc<QuotationFormEvent, QuotationFormState> {
+  final ApiClient _apiClient;
+  final LeadsRepository _leadsRepository;
+
+  QuotationFormBloc(this._apiClient, this._leadsRepository)
+      : super(const QuotationFormState()) {
+    on<_Refresh>((event, emit) {
+      emit(state.copyWith(revision: state.revision + 1));
+    });
+  }
+
+  void notifyListeners() {
+    if (!isClosed) {
+      add(const QuotationFormEvent.refresh());
+    }
+  }
+
+  String customerId = '';
+
+  List<QuatationListModel> _quotationList = [];
+  List<QuatationListModel> get quotationList => _quotationList;
+
+  List<ql.GetQuotationbyMasterIdmodel> _quotationListByMaster = [];
+  List<ql.GetQuotationbyMasterIdmodel> get quotationListByMaster =>
+      _quotationListByMaster;
+
+  List<CustomFieldByStatusId> _customFieldQuotation = [];
+  List<CustomFieldByStatusId> get customFieldQuotation => _customFieldQuotation;
+
+  bool _isQuotationListLoading = false;
+  bool get isQuotationListLoading => _isQuotationListLoading;
+
+  bool _isDeleteLoading = false;
+  bool get isDeleteLoading => _isDeleteLoading;
+
+  LeadDetails? _leadDetails;
+  LeadDetails? get leadDetails => _leadDetails;
+  bool _isLoadingQuotationCustomFields = false;
+  bool get isLoadingQuotationCustomFields => _isLoadingQuotationCustomFields;
+
+  List<QuotationField> _quotationFields = [];
+  List<QuotationField> get quotationFields => _quotationFields;
+
+  List<AddedMultiItem> _multiItems = [];
+  List<AddedMultiItem> get multiItems => _multiItems;
+
+  void clearMultiItems() {
+    _multiItems.clear();
+    notifyListeners();
+  }
+
+  void removeMultiItem(int index) {
+    if (index >= 0 && index < _multiItems.length) {
+      _multiItems.removeAt(index);
+      notifyListeners();
+    }
+  }
+
+  void addMultiItems(List<Map<String, dynamic>> newItemsData) {
+    final newItems = newItemsData.map((map) {
+      return AddedMultiItem.fromJson(map); // Use fromJson
+    }).toList();
+
+    _multiItems = newItems; // Append only
+    notifyListeners();
+  }
+
+  final TextEditingController qproductnameController = TextEditingController();
+  final TextEditingController qsubsidyAmountController =
+      TextEditingController(text: '0');
+  final TextEditingController qDiscountController =
+      TextEditingController(text: '0');
+  List<MaintenanceDate> _maintenanceDates = [];
+  List<MaintenanceDate> get maintenanceDates => _maintenanceDates;
+
+  bool _isSubsidyChecked = false;
+  bool get isSubsidyChecked => _isSubsidyChecked;
+  set isSubsidyChecked(bool value) {
+    _isSubsidyChecked = value;
+    updateTotal();
+    notifyListeners();
+  }
+
+  final TextEditingController itemNameController = TextEditingController();
+  final TextEditingController itemHsnController = TextEditingController();
+  final TextEditingController itemPriceController = TextEditingController();
+  final TextEditingController itemMrpController = TextEditingController();
+  final TextEditingController itemTotalController = TextEditingController();
+  final TextEditingController itemQuantityController = TextEditingController();
+  final TextEditingController itemGstController = TextEditingController();
+  final TextEditingController itemGstPercentController = TextEditingController(
+    text: '18',
+  );
+  final TextEditingController itemAdCessController = TextEditingController();
+  final TextEditingController itemUnitController = TextEditingController();
+  final TextEditingController gstTaxableAmountController =
+      TextEditingController();
+  final TextEditingController cgstTaxableAmountController =
+      TextEditingController();
+  final TextEditingController sgstTaxableAmountController =
+      TextEditingController();
+  final TextEditingController totalGstAmountController =
+      TextEditingController();
+  final TextEditingController totalCgstAmountController =
+      TextEditingController();
+  final TextEditingController totalSgstAmountController =
+      TextEditingController();
+  final TextEditingController totalGstPerController = TextEditingController();
+  final TextEditingController totalCgstPerController = TextEditingController();
+  final TextEditingController totalSgstPerController = TextEditingController();
+  final TextEditingController totalAdCESSController = TextEditingController();
+  final TextEditingController shippingChargesController = TextEditingController(
+    text: '0',
+  );
+  TextEditingController subtotalController = TextEditingController();
+  TextEditingController totalController = TextEditingController();
+  final TextEditingController qtermsConditionsController =
+      TextEditingController();
+  final TextEditingController qwarrentyController = TextEditingController();
+  final TextEditingController billdescriptionController =
+      TextEditingController();
+  final TextEditingController billmakeController = TextEditingController();
+  final TextEditingController billquantityController = TextEditingController();
+  final TextEditingController billdistributorController =
+      TextEditingController();
+  final TextEditingController billinvoiceController = TextEditingController();
+  final TextEditingController billuomController = TextEditingController();
+  TextEditingController quotationStatusController = TextEditingController();
+  TextEditingController systemPriceController = TextEditingController();
+  TextEditingController additionalStructureController = TextEditingController(
+    text: '200',
+  );
+  TextEditingController feasibilityFeeController = TextEditingController();
+  TextEditingController registrationFeeController = TextEditingController();
+
+  // when qutaion item is tick in company
+  TextEditingController newItemNameController = TextEditingController();
+  int _newItemId = 0;
+  int get newItemId => _newItemId;
+  set newItemId(int value) {
+    _newItemId = value;
+    notifyListeners();
+  }
+
+  String _selectedItemName = '';
+  String get selectedItemName => _selectedItemName;
+  void setSelectedItemName(String name) {
+    _selectedItemName = name;
+    notifyListeners();
+  }
+
+  List<QuotationTypeModel> _quotationTypeData = [];
+  List<QuotationTypeModel> get quotationTypeData => _quotationTypeData;
+  set quotationTypeData(List<QuotationTypeModel> value) {
+    _quotationTypeData = value;
+    notifyListeners();
+  }
+
+  TextEditingController quotationTypeController = TextEditingController();
+  int _selectedQuotationType = 0;
+  int get selectedQuotationType => _selectedQuotationType;
+  set selectedQuotationType(int value) {
+    _selectedQuotationType = value;
+    notifyListeners();
+  }
+
+  final TextEditingController quotationDescriptionController =
+      TextEditingController();
+  final TextEditingController quotationDescription2Controller =
+      TextEditingController();
+  final TextEditingController quotationDescription3Controller =
+      TextEditingController();
+  final TextEditingController qEntryDateController = TextEditingController();
+
+  final TextEditingController structureItemsController =
+      TextEditingController();
+  final TextEditingController structureQtyController = TextEditingController();
+  final TextEditingController structureBrandController =
+      TextEditingController();
+  List<StructureMaterialItem> _structureMaterialsItems = [];
+  List<StructureMaterialItem> get structureMaterialsItems =>
+      _structureMaterialsItems;
+  int? _editStructureMaterialsIndex;
+  int? get editStructureMaterialsIndex => _editStructureMaterialsIndex;
+
+  void deleteStructureMaterial(int index) {
+    if (index >= 0 && index < _structureMaterialsItems.length) {
+      _structureMaterialsItems.removeAt(index);
+      notifyListeners();
+    }
+  }
+
+  void populateStructureFieldsForEditing(int index) {
+    if (index >= 0 && index < _structureMaterialsItems.length) {
+      _editStructureMaterialsIndex = index;
+      final item = _structureMaterialsItems[index];
+      structureItemsController.text = item.items;
+      structureQtyController.text = item.qty;
+      structureBrandController.text = item.brand;
+      notifyListeners();
+    }
+  }
+
+  Future<void> fetchLeadDetails(String customerId, [BuildContext? context]) async {
+    try {
+      final details = await _leadsRepository.fetchLeadDetails(customerId);
+      _leadDetails = details;
+      notifyListeners();
+    } catch (_) {}
+  }
+
+  Future<void> loadQuotationFromCustomFields(
+      BuildContext context, String type, int quotationType) async {
+    try {
+      final response = await _apiClient.post(
+        endPoint: 'quotation_master/load_quotation_from_custom_fields',
+        data: {
+          'custom_fields': [],
+          'type': type,
+          'quotation_type_id': quotationType,
+        },
+      );
+      if (response != null &&
+          response.statusCode == 200 &&
+          response.data != null) {
+        final data = response.data;
+        if (data is List) {
+          _quotationListByMaster = data
+              .map((e) => ql.GetQuotationbyMasterIdmodel.fromJson(e))
+              .toList();
+          notifyListeners();
+        }
+      }
+    } catch (_) {}
+  }
+
+  int? _selectedBranchId;
+  int? get selectedBranchId => _selectedBranchId;
+  set selectedBranchId(int? value) {
+    _selectedBranchId = value;
+    notifyListeners();
+  }
+
+  //commercial
+  TextEditingController commercialDescriptionController =
+      TextEditingController();
+  TextEditingController commercialDCCapacityController =
+      TextEditingController();
+  TextEditingController commercialACCapacityController =
+      TextEditingController();
+  TextEditingController commercialUnitPriceController = TextEditingController();
+  TextEditingController commercialTotalController = TextEditingController();
+  List<CommercialItemModel> _commercialItems = [];
+  List<CommercialItemModel> get commercialItems => _commercialItems;
+  set commercialItems(List<CommercialItemModel> value) {
+    _commercialItems = value;
+    notifyListeners();
+  }
+
+  int? _editCommercialIndex;
+  int? get editCommercialIndex => _editCommercialIndex;
+
+  void setEditCommercialItemIndex(int? index) {
+    _editCommercialIndex = index;
+    notifyListeners();
+  }
+
+  //scope of work
+  TextEditingController designAndEngineeringController =
+      TextEditingController();
+  TextEditingController a3SScopeController = TextEditingController();
+  TextEditingController clientScopeController = TextEditingController();
+  List<ScopeOfWorkModel> _scopeOfWorkItems = [];
+  List<ScopeOfWorkModel> get scopeOfWorkItems => _scopeOfWorkItems;
+  set scopeOfWorkItems(List<ScopeOfWorkModel> value) {
+    _scopeOfWorkItems = value;
+    notifyListeners();
+  }
+
+  int? _editScopeOfWorkIndex;
+  int? get editScopeOfWorkIndex => _editScopeOfWorkIndex;
+
+  void setEditScopeOfWorkItemIndex(int? index) {
+    _editScopeOfWorkIndex = index;
+    notifyListeners();
+  }
+
+  //cableDetails
+  final TextEditingController cableStructureController =
+      TextEditingController();
+  final TextEditingController cableTypeController = TextEditingController();
+  final TextEditingController cableShortCircuitTempController =
+      TextEditingController();
+  final TextEditingController cableStandardController = TextEditingController();
+  final TextEditingController cableConductorClassController =
+      TextEditingController();
+  final TextEditingController cableMaterialController = TextEditingController();
+  final TextEditingController cableProtectionController =
+      TextEditingController();
+  final TextEditingController cableWarrantyController = TextEditingController();
+  final TextEditingController cableTensileStrengthController =
+      TextEditingController();
+
+  //solarPV
+  final TextEditingController plantCapacityController = TextEditingController();
+  final TextEditingController moduleTechnologiesController =
+      TextEditingController();
+  final TextEditingController mountingStructureTechnologiesController =
+      TextEditingController();
+  final TextEditingController projectSchemeController = TextEditingController();
+  final TextEditingController powerEvacuationController =
+      TextEditingController();
+  final TextEditingController areaApproximateController =
+      TextEditingController();
+  final TextEditingController solarPlantOutputConnectionController =
+      TextEditingController();
+  final TextEditingController schemeController = TextEditingController();
+
+  //financial controllers
+  final TextEditingController qvalidityController = TextEditingController();
+  final TextEditingController qtendorNumberController = TextEditingController();
+  final TextEditingController paymentTermsController = TextEditingController();
+  final TextEditingController incoTermsController = TextEditingController();
+  final TextEditingController advanceController = TextEditingController();
+  final TextEditingController deliveryController = TextEditingController();
+  final TextEditingController workCompletionController =
+      TextEditingController();
+  //production Chart
+  final TextEditingController unitProductionChartController =
+      TextEditingController();
+  final TextEditingController dailyController = TextEditingController();
+  final TextEditingController monthlyController = TextEditingController();
+  final TextEditingController remarksController = TextEditingController();
+  int? _selectedQuotationStatus;
+  int? get selectedQuotationStatus => _selectedQuotationStatus;
+  String? _selectedQuotationStatusName;
+  String? get selectedQuotationStatusName => _selectedQuotationStatusName;
+
+  //profile
+  final TextEditingController nameController = TextEditingController();
+  final TextEditingController phoneController = TextEditingController();
+  final TextEditingController emailController = TextEditingController();
+  final TextEditingController addressController = TextEditingController();
+  final TextEditingController cityController = TextEditingController();
+  final TextEditingController districtController = TextEditingController();
+  final TextEditingController pincodeController = TextEditingController();
+  final TextEditingController maplinkController = TextEditingController();
+  final TextEditingController stateController = TextEditingController();
+
+  List<BillOfMaterialItem> _billOfMaterialsItems = [];
+  List<BillOfMaterialItem> get billOfMaterialsItems => _billOfMaterialsItems;
+
+  List<ProductionChartItem> _productionItems = [];
+  List<ProductionChartItem> get productionItems => _productionItems;
+  List<Item> _items = [];
+  List<Item> get items => _items;
+  int? _editIndex;
+  int? get editIndex => _editIndex;
+  int? _editBillOfMaterialsIndex;
+  int? _editProductionIndex;
+
+  int? _totalAmount;
+  int get totalAmount => _totalAmount ?? 0;
+  int? get editBillOfMaterialsIndex => _editBillOfMaterialsIndex;
+  int? get editProductionIndex => _editProductionIndex;
+
+  void setBillOfMaterialIndex(int? index) {
+    _editBillOfMaterialsIndex = index;
+    notifyListeners();
+  }
+
+  void setStructureMaterialsIndex(int? index) {
+    _editStructureMaterialsMaterialsIndex(index);
+  }
+
+  void _editStructureMaterialsMaterialsIndex(int? index) {
+    _editStructureMaterialsIndex = index;
+    notifyListeners();
+  }
+
+  ScrollController imageScrollController = ScrollController();
+  ScrollController imageScrollControllerList = ScrollController();
+  ScrollController taskScrollController = ScrollController();
+  ScrollController taskScrollControllerList = ScrollController();
+
+  //refund
+  final TextEditingController electricalsectioncontroller =
+      TextEditingController();
+  final TextEditingController electricalsectionplacecontroller =
+      TextEditingController();
+  final TextEditingController consumernumbercontroller =
+      TextEditingController();
+  final TextEditingController kwcapacitycontroller = TextEditingController();
+  final TextEditingController accountnamecontroller = TextEditingController();
+  final TextEditingController accountnumbercontroller = TextEditingController();
+  final TextEditingController banknamecontroller = TextEditingController();
+  final TextEditingController ifsccontroller = TextEditingController();
+  final TextEditingController refundamountcontroller = TextEditingController();
+  final TextEditingController reasoncontroller = TextEditingController();
+
+  double aggregatedPriceFrom = 0.0;
+  double aggregatedPriceTo = 0.0;
+
+  final TextEditingController profitController = TextEditingController();
+  bool _isPercentage = false;
+  bool get isPercentage => _isPercentage;
+  set isPercentage(bool value) {
+    _isPercentage = value;
+    notifyListeners();
+  }
+
+  final TextEditingController billpriceController = TextEditingController();
+  final TextEditingController billamountController = TextEditingController();
+
+  double _billTotalAmount = 0.0;
+  double get billTotalAmount => _billTotalAmount;
+  set billTotalAmount(double value) {
+    _billTotalAmount = value;
+    notifyListeners();
+  }
+
+  void updatebillOfMaterialsItems(List<ItemSettings> expenseItems) {
+    // Map each ItemSettings to BillOfMaterialItem and replace the current list
+    _billOfMaterialsItems = expenseItems
+        .map(
+          (item) => BillOfMaterialItem(
+            description: item.itemMaterialName,
+            brand: item.specification,
+            quantity: item.quantity.toString(),
+            uom: item.unit,
+            distributor: item.manufacture,
+            price: item.price.toString(),
+            amount: (item.price * item.quantity).toStringAsFixed(2),
+            priceFrom: item.priceFrom,
+            priceTo: item.priceTo,
+          ),
+        )
+        .toList();
+    final settingsProvider = SettingsState();
+    if (settingsProvider.quotationItem == 1) {
+      recalculateCompanyQuotationItem();
+    }
+    notifyListeners();
+  }
+
+  Future<void> fetchAndSetMaterialsForMultipleItems(
+    List<Map<String, dynamic>> selectedItems,
+    dynamic expenseProvider,
+    BuildContext context,
+  ) async {
+    try {
+      GlobalLoader.showLoader(context);
+      List<BillOfMaterialItem> combinedMaterials = [];
+      _newItemId = selectedItems.isNotEmpty ? selectedItems.first['itemId'] : 0;
+      aggregatedPriceFrom = 0.0;
+      aggregatedPriceTo = 0.0;
+
+      for (var item in selectedItems) {
+        int itemId = item['itemId'];
+        double userQty = item['quantity'];
+
+        final matResp = await _apiClient.get(
+          endPoint: '${ApiConfig.getItemMaterials}/$itemId',
+        );
+        final List<ItemSettings> fetchedMaterials = [];
+        if (matResp.statusCode == 200 && matResp.data != null) {
+          final dataItem =
+              matResp.data['data']?['itemMaterials'] as List<dynamic>?;
+          if (dataItem != null) {
+            for (var m in dataItem) {
+              fetchedMaterials.add(ItemSettings.fromJson(m));
+            }
+          }
+        }
+
+        // Add to aggregated prices
+        final selectedData = expenseProvider.itemList.firstWhere(
+          (element) => element.itemId == itemId,
+        );
+        double priceFrom = double.tryParse(selectedData.priceFrom) ?? 0.0;
+        double priceTo = double.tryParse(selectedData.priceTo) ?? 0.0;
+        aggregatedPriceFrom += (priceFrom * userQty);
+        aggregatedPriceTo += (priceTo * userQty);
+
+        final materialsData = item['materials'] as List<dynamic>? ?? [];
+        if (materialsData.isNotEmpty) {
+          for (var matMap in materialsData) {
+            final mat = ItemSettings.fromJson(matMap as Map<String, dynamic>);
+            combinedMaterials.add(
+              BillOfMaterialItem(
+                description: mat.itemMaterialName,
+                brand: mat.specification,
+                quantity: mat.quantity.toStringAsFixed(2),
+                uom: mat.unit,
+                distributor: mat.manufacture,
+                price: mat.price.toString(),
+                amount: mat.amount.toStringAsFixed(2),
+                priceFrom: mat.priceFrom,
+                priceTo: mat.priceTo,
+              ),
+            );
+          }
+        } else {
+          var materials = fetchedMaterials;
+          for (var mat in materials) {
+            double totalQty = mat.quantity * userQty;
+            combinedMaterials.add(
+              BillOfMaterialItem(
+                description: mat.itemMaterialName,
+                brand: mat.specification,
+                quantity: totalQty.toStringAsFixed(2),
+                uom: mat.unit,
+                distributor: mat.manufacture,
+                price: mat.price.toString(),
+                amount: (mat.price * totalQty).toStringAsFixed(2),
+                priceFrom: mat.priceFrom,
+                priceTo: mat.priceTo,
+              ),
+            );
+          }
+        }
+      }
+
+      _billOfMaterialsItems = combinedMaterials;
+
+      final settingsProvider = SettingsState();
+      if (settingsProvider.quotationItem == 1) {
+        recalculateCompanyQuotationItem();
+      }
+      notifyListeners();
+    } catch (e) {
+      print("Error fetching materials for multiple items: $e");
+    } finally {
+      GlobalLoader.stopLoader(context);
+    }
+  }
+
+  void companyQuotationItemsCalulate(BuildContext context) {
+    try {
+      double quantity = double.tryParse(billquantityController.text) ?? 0;
+      double price = double.tryParse(billpriceController.text) ?? 0;
+      print("quantity: $quantity");
+      print("price: $price");
+      double total = quantity * price;
+
+      final currentItem = _billOfMaterialsItems[editBillOfMaterialsIndex!];
+
+      double priceFrom = double.tryParse(currentItem.priceFrom ?? '0') ?? 0;
+      double priceTo = double.tryParse(currentItem.priceTo ?? '0') ?? 0;
+
+      print("priceFrom: $priceFrom");
+      print("priceTo: $priceTo");
+      print("total: $total");
+
+      // Validation: Show AlertDialog if total is out of range
+      if (total < priceFrom || total > priceTo) {
+        showDialog(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: const Text('Invalid Amount'),
+            content: Text(
+              'Total amount must be between $priceFrom and $priceTo.\n\n'
+              'Current total: ${total.toStringAsFixed(2)}',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: const Text('OK'),
+              ),
+            ],
+          ),
+        );
+        return; // Important: Stop execution, do not update amount
+      }
+
+      // If validation passes, update the amount
+      billamountController.text = total.toStringAsFixed(2);
+
+      // Update current item amount
+      currentItem.amount = total.toStringAsFixed(2);
+
+      // Recalculate total of all items
+      billTotalAmount = _billOfMaterialsItems.fold(0.0, (sum, item) {
+        final amount = double.tryParse(item.amount ?? '0') ?? 0.0;
+        return sum + amount;
+      });
+
+      print('Updated billTotalAmount: $billTotalAmount');
+      print(_billOfMaterialsItems.map((item) => item.toJson()).toList());
+    } catch (e) {
+      print('Error calculating total: $e');
+    }
+    notifyListeners();
+  }
+
+  /// Recalculates the single auto-managed quotation item whenever the BOM
+  /// list or the selected profit changes (company-quotation mode only).
+  void recalculateCompanyQuotationItem() {
+    if (_billOfMaterialsItems.isEmpty) return;
+
+    // 1. Sum BOM amounts
+    final bomTotal = _billOfMaterialsItems.fold(0.0, (sum, item) {
+      final amount = double.tryParse(item.amount ?? '0') ?? 0.0;
+      return sum + amount;
+    });
+    _billTotalAmount = bomTotal;
+
+    // 2. Parse profit % from the profit name (e.g. "15%" â†’ 15.0)
+    double profitValue = double.tryParse(profitController.text) ?? 0.0;
+    double finalTotal = bomTotal;
+
+    if (isPercentage) {
+      finalTotal = bomTotal + (bomTotal * profitValue / 100);
+    } else {
+      finalTotal = bomTotal + profitValue;
+    }
+    final itemName = _selectedItemName.isNotEmpty ? _selectedItemName : 'Item';
+
+    // 3. Inject exactly one auto-item depending on quotation type
+    if (_selectedQuotationType == 1) {
+      // Residential
+      final autoItem = Item(
+        ItemName: itemName,
+        Hsn: '',
+        UnitPrice: finalTotal,
+        Quantity: 1,
+        MRP: '',
+        GST: 0,
+        GSTPercent: 0,
+        AdCESS: 0,
+        Unit: '',
+        Amount: finalTotal,
+      );
+      _items = [autoItem];
+      subtotalController.text = finalTotal.toStringAsFixed(2);
+      totalController.text = finalTotal.toStringAsFixed(2);
+      gstTaxableAmountController.text = finalTotal.toStringAsFixed(2);
+      cgstTaxableAmountController.text = (finalTotal / 2).toStringAsFixed(2);
+      sgstTaxableAmountController.text = (finalTotal / 2).toStringAsFixed(2);
+      totalGstAmountController.text = "0.00";
+      totalCgstAmountController.text = "0.00";
+      totalSgstAmountController.text = "0.00";
+      totalGstPerController.text = "0.00";
+      totalCgstPerController.text = "0.00";
+      totalSgstPerController.text = "0.00";
+      totalAdCESSController.text = "0.00";
+    } else if (_selectedQuotationType == 2) {
+      // Commercial
+      final autoItem = CommercialItemModel(
+        description: itemName,
+        unitPrice: finalTotal.toStringAsFixed(2),
+        total: finalTotal.toStringAsFixed(2),
+      );
+      _commercialItems = [autoItem];
+      totalController.text = finalTotal.toStringAsFixed(2);
+    }
+  }
+
+  Future<void> getCustomFieldsByQuotationId(BuildContext context) async {
+    try {
+      _isLoadingQuotationCustomFields = true;
+      final response = await _apiClient.get(
+        endPoint:
+            "${ApiConfig.getCustomFieldQuotation}/$_selectedQuotationType",
+      );
+
+      if (response.statusCode == 200) {
+        _isLoadingQuotationCustomFields = false;
+
+        final data = response.data;
+        print('Custom fields by quotation ID: $data');
+        if (data != null && data.isNotEmpty) {
+          _customFieldQuotation = (data as List<dynamic>)
+              .map((e) => CustomFieldByStatusId.fromJson(e))
+              .toList();
+        }
+        notifyListeners();
+      } else {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('Server Error')));
+      }
+    } catch (e) {
+      print('Exception occurred: $e');
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('An error occurred')));
+    } finally {
+      _isLoadingQuotationCustomFields = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> getQuotationFieldsApi() async {
+    try {
+      final response = await _apiClient.get(
+        endPoint: ApiConfig.getQuotationFields,
+      );
+
+      if (response.statusCode == 200) {
+        final data = response.data;
+        if (data != null && data is List) {
+          _quotationFields = data
+              .map((e) => QuotationField.fromJson(e))
+              .toList();
+        } else {
+          _quotationFields = [];
+        }
+      } else {
+        _quotationFields = [];
+      }
+      notifyListeners();
+    } catch (e) {
+      print('Exception occurred in getQuotationFieldsApi: $e');
+      _quotationFields = [];
+      notifyListeners();
+    }
+  }
+
+  String getQuotationFieldName(int fieldId, String defaultName) {
+    if (_quotationFields.isEmpty) return defaultName;
+    try {
+      final field = _quotationFields.firstWhere(
+        (element) => element.quotationFieldsId == fieldId,
+      );
+      return field.quotationFieldsName ?? defaultName;
+    } catch (e) {
+      return defaultName;
+    }
+  }
+
+  set selectedExpenseType(int? value) {
+    notifyListeners();
+  }
+
+  void updateAMCCategory(int? value, String categoryName) {
+    notifyListeners();
+  }
+
+  void updateStockStatus(String value) {
+    notifyListeners();
+  }
+
+  set selectedQuotationStatus(int? value) {
+    // Add any necessary validation or logic here
+    if (_selectedQuotationStatus != value) {
+      _selectedQuotationStatus = value;
+      // If you're using a state management solution like Provider, call notifyListeners()
+      // Example: notifyListeners();
+    }
+  }
+
+  set selectedQuotationStatusName(String? value) {
+    // Add any necessary validation or logic here
+    if (_selectedQuotationStatusName != value) {
+      _selectedQuotationStatusName = value;
+      // Notify listeners if using Provider or any other state management solution
+      // Example: notifyListeners();
+    }
+  }
+
+  set maintenanceDates(List<MaintenanceDate> newDates) {
+    _maintenanceDates = List.from(newDates);
+  }
+
+  void updateTotalAmount(int total) {
+    _totalAmount = total;
+    notifyListeners();
+  }
+
+  void setEditItemIndex(int? index) {
+    _editIndex = index;
+    notifyListeners();
+  }
+
+  void seteditBillOfMaterialsIndex(int? index) {
+    _editBillOfMaterialsIndex = index;
+    notifyListeners();
+  }
+
+  void setProductionIndex(int? index) {
+    _editProductionIndex = index;
+    notifyListeners();
+  }
+
+  void addOrEditItem(BuildContext context) {
+    // Validate input fields
+    if (itemNameController.text.isEmpty || itemPriceController.text.isEmpty) {
+      showDialog(
+        context: context,
+        builder: (BuildContext context) {
+          return AlertDialog(
+            title: Text(
+              'Cannot save',
+              style: TextStyle(
+                color: AppColors.appViolet,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+            content: const Text(
+              'Missing Details',
+              style: TextStyle(color: Colors.black87, fontSize: 16),
+            ),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(15),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () {
+                  Navigator.pop(context);
+                },
+                child: Text(
+                  'OK',
+                  style: TextStyle(
+                    color: AppColors.appViolet,
+                    fontWeight: FontWeight.bold,
+                    fontSize: 16,
+                  ),
+                ),
+              ),
+            ],
+          );
+        },
+      );
+      return;
+    }
+
+    calculateTotalAmount();
+
+    // Create the new item
+    final unitPrice = double.tryParse(itemPriceController.text) ?? 0.0;
+    final mrp = itemMrpController.text;
+    final gstPercent = double.tryParse(itemGstPercentController.text) ?? 0.0;
+    final adCess = double.tryParse(itemAdCessController.text) ?? 0.0;
+    final gst = double.tryParse(itemGstController.text) ?? 0.0;
+    final quantity = int.tryParse(itemQuantityController.text) ?? 1;
+    final amount = double.tryParse(itemTotalController.text) ?? 0.0;
+
+    final newItem = Item(
+      ItemName: itemNameController.text,
+      Hsn: itemHsnController.text,
+      UnitPrice: unitPrice,
+      Quantity: quantity,
+      MRP: mrp,
+      GST: gst,
+      GSTPercent: gstPercent,
+      AdCESS: adCess,
+      Unit: itemUnitController.text,
+      Amount: amount,
+    );
+
+    if (_editIndex != null && _editIndex! >= 0 && _editIndex! < _items.length) {
+      // Edit existing item
+      _items[_editIndex!] = newItem;
+    } else {
+      // Add new item
+      _items.add(newItem);
+    }
+
+    // Clear the text fields
+    _editIndex = null;
+    updateSubtotal();
+    clearItemFields();
+    notifyListeners(); // Trigger UI updates
+  }
+
+  void updateSubtotal() {
+    double total = items.fold(0.0, (total, item) => total + item.Amount);
+    subtotalController.text = total.toStringAsFixed(
+      2,
+    ); // Update controller with formatted subtotal
+
+    // Calculate total GST amount and GST percent
+    final gstAmount = items.fold<double>(0.0, (sum, item) => sum + item.GST);
+
+    double totalGstPerc = items.fold<double>(
+      0.0,
+      (sum, item) => sum + item.GSTPercent,
+    );
+    final gstPerc = items.isNotEmpty ? totalGstPerc / items.length : 0.0;
+
+    final taxableAmount = items.fold<double>(
+      0.0,
+      (sum, item) => sum + ((item.UnitPrice) * (item.Quantity)),
+    );
+    final adCess = items.fold<double>(0.0, (sum, item) => sum + item.AdCESS);
+
+    gstTaxableAmountController.text = taxableAmount.toStringAsFixed(2);
+    cgstTaxableAmountController.text = (taxableAmount / 2).toStringAsFixed(2);
+    sgstTaxableAmountController.text = (taxableAmount / 2).toStringAsFixed(2);
+    totalGstAmountController.text = gstAmount.toStringAsFixed(2);
+    totalCgstAmountController.text = (gstAmount / 2).toStringAsFixed(2);
+    totalSgstAmountController.text = (gstAmount / 2).toStringAsFixed(2);
+    totalGstPerController.text = gstPerc.toStringAsFixed(2);
+    totalCgstPerController.text = (gstPerc / 2).toStringAsFixed(2);
+    totalSgstPerController.text = (gstPerc / 2).toStringAsFixed(2);
+    totalAdCESSController.text = adCess.toStringAsFixed(2);
+    updateTotal();
+    notifyListeners();
+  }
+
+  void updateTotal() {
+    double subtotal = double.tryParse(subtotalController.text) ?? 0.0;
+    double shipping = double.tryParse(shippingChargesController.text) ?? 0.0;
+    double subsidy = _isSubsidyChecked
+        ? (double.tryParse(qsubsidyAmountController.text) ?? 0.0)
+        : 0.0;
+    double discount = double.tryParse(qDiscountController.text) ?? 0.0;
+
+    double finalTotal = subtotal + shipping - subsidy - discount;
+
+    // Access SettingsState using Singleton (No context, No global file)
+    final settingsProvider = SettingsState();
+
+    if (settingsProvider.additionalExpense == 1) {
+      final feasibility = double.tryParse(feasibilityFeeController.text) ?? 0.0;
+      final registration =
+          double.tryParse(registrationFeeController.text) ?? 0.0;
+      finalTotal += feasibility + registration;
+    }
+
+    totalController.text = finalTotal.toStringAsFixed(2);
+    notifyListeners();
+  }
+
+  // Common function to calculate total amount
+  void calculateTotalAmount() {
+    final unitPrice = double.tryParse(itemPriceController.text) ?? 0.0;
+    final quantity = int.tryParse(itemQuantityController.text) ?? 1;
+    final gstPercent = double.tryParse(itemGstPercentController.text) ?? 0.0;
+    final otherTax = double.tryParse(itemAdCessController.text) ?? 0.0;
+
+    // GST should be calculated on the total price (unitPrice * quantity)
+    final gst = ((unitPrice * quantity) * gstPercent) / 100;
+    itemGstController.text = gst.toStringAsFixed(2);
+
+    final total = (unitPrice * quantity) + gst + otherTax;
+    itemTotalController.text = total.toStringAsFixed(2);
+  }
+
+  void clearItemFields() {
+    itemNameController.clear();
+    itemPriceController.clear();
+    itemQuantityController.clear();
+    itemMrpController.clear();
+    itemTotalController.clear();
+    itemGstController.clear();
+    itemGstPercentController.text = '18';
+    itemAdCessController.clear();
+    itemUnitController.clear();
+    itemHsnController.clear();
+    _totalAmount = 0;
+    notifyListeners();
+  }
+
+  void populateItemFieldsForEditing(int index) {
+    // Populate text fields with existing item's data for editing
+    if (index >= 0 && index < _items.length) {
+      final itemToEdit = _items[index];
+
+      itemNameController.text = itemToEdit.ItemName;
+      itemPriceController.text = itemToEdit.UnitPrice.toString();
+      itemQuantityController.text = itemToEdit.Quantity.toString();
+      itemMrpController.text = itemToEdit.MRP.toString();
+      itemGstPercentController.text = itemToEdit.GSTPercent.toString();
+      itemAdCessController.text = itemToEdit.AdCESS.toString();
+      itemUnitController.text = itemToEdit.Unit;
+      itemHsnController.text = itemToEdit.Hsn;
+      itemGstController.text = itemToEdit.GST.toString();
+
+      calculateTotalAmount();
+      _totalAmount = itemToEdit.Amount.toInt();
+      setEditItemIndex(index);
+      notifyListeners();
+    }
+  }
+
+  void deleteItem(int index) {
+    if (index >= 0 && index < _items.length) {
+      _items.removeAt(index);
+      updateSubtotal();
+      notifyListeners();
+    }
+  }
+
+  double getTotalAmount() {
+    double total = 0.0;
+    for (var item in _items) {
+      total += item.Amount;
+    }
+    return total;
+  }
+
+  void addOrEditBillOfMaterialsItem() {
+    // Validate input fields
+    // if (billdescriptionController.text.isEmpty ||
+    //     billmakeController.text.isEmpty ||
+    //     billquantityController.text.isEmpty ||
+    //     billdistributorController.text.isEmpty ||
+    //     billinvoiceController.text.isEmpty) {
+    //   return;
+    // }
+
+    // Create the BOM item
+    final newBillOfMaterialsItem = BillOfMaterialItem(
+      description: billdescriptionController.text,
+      brand: billmakeController.text,
+      quantity: billquantityController.text,
+      distributor: billdistributorController.text,
+      comments: billinvoiceController.text,
+      uom: billuomController.text,
+      price: billpriceController.text,
+      amount: billamountController.text,
+    );
+
+    // Check if we're editing an existing item or adding a new one
+    if (editBillOfMaterialsIndex != null &&
+        editBillOfMaterialsIndex! >= 0 &&
+        editBillOfMaterialsIndex! < _billOfMaterialsItems.length) {
+      // Edit existing item
+      _billOfMaterialsItems[editBillOfMaterialsIndex!] = newBillOfMaterialsItem;
+    } else {
+      // Add new item
+      _billOfMaterialsItems.add(newBillOfMaterialsItem);
+    }
+
+    // Clear the text fields
+    _editBillOfMaterialsIndex = null;
+    clearBOMFields();
+    final settingsProvider = SettingsState();
+    if (settingsProvider.quotationItem == 1) {
+      recalculateCompanyQuotationItem();
+    }
+    notifyListeners();
+  }
+
+  void addOrEditProductionChart() {
+    // Validate input fields
+    if (unitProductionChartController.text.isEmpty ||
+        dailyController.text.isEmpty ||
+        monthlyController.text.isEmpty ||
+        remarksController.text.isEmpty) {
+      return;
+    }
+
+    // Create the BOM item
+    final newProductionItem = ProductionChartItem(
+      unitProduction: unitProductionChartController.text,
+      dailyTotal: dailyController.text,
+      monthlyTotal: monthlyController.text,
+      remark: remarksController.text,
+    );
+
+    // Check if we're editing an existing item or adding a new one
+    if (editProductionIndex != null &&
+        editProductionIndex! >= 0 &&
+        editProductionIndex! < _productionItems.length) {
+      // Edit existing item
+      _productionItems[editProductionIndex!] = newProductionItem;
+    } else {
+      // Add new item
+      _productionItems.add(newProductionItem);
+    }
+
+    // Clear the text fields
+    _editProductionIndex = null;
+    clearProductionFieldsFields();
+    notifyListeners();
+  }
+
+  void clearProductionFieldsFields() {
+    unitProductionChartController.clear();
+    dailyController.clear();
+    monthlyController.clear();
+    remarksController.clear();
+    notifyListeners();
+  }
+
+  void clearBOMFields() {
+    billdescriptionController.clear();
+    billmakeController.clear();
+    billquantityController.clear();
+    billdistributorController.clear();
+    billinvoiceController.clear();
+    billuomController.clear();
+    _editBillOfMaterialsIndex = null;
+    billpriceController.clear();
+    billamountController.clear();
+    notifyListeners();
+  }
+
+  void populateProductionFieldsForEditing(int index) {
+    // Populate text fields with existing item's data for editing
+    if (index >= 0 && index < _productionItems.length) {
+      final itemToEdit = _productionItems[index];
+
+      dailyController.text = itemToEdit.dailyTotal;
+      monthlyController.text = itemToEdit.monthlyTotal;
+      remarksController.text = itemToEdit.remark.toString();
+      unitProductionChartController.text = itemToEdit.unitProduction;
+
+      setProductionIndex(index);
+      notifyListeners();
+    }
+  }
+
+  void populateBOMFieldsForEditing(int index) {
+    // Populate text fields with existing item's data for editing
+    if (index >= 0 && index < _billOfMaterialsItems.length) {
+      final itemToEdit = _billOfMaterialsItems[index];
+
+      billdescriptionController.text = itemToEdit.description;
+      billmakeController.text = itemToEdit.brand;
+      billquantityController.text = itemToEdit.quantity;
+      billdistributorController.text = itemToEdit.distributor ?? '';
+      billinvoiceController.text = itemToEdit.comments ?? '';
+      billuomController.text = itemToEdit.uom;
+      billpriceController.text = itemToEdit.price ?? '0';
+      billamountController.text = itemToEdit.amount ?? '0';
+      seteditBillOfMaterialsIndex(index);
+      notifyListeners();
+    }
+  }
+
+  void deleteProduction(int index) {
+    if (index >= 0 && index < _productionItems.length) {
+      _productionItems.removeAt(index);
+      notifyListeners();
+    }
+  }
+
+  void deleteBillOfMaterialsItem(int index) {
+    if (index >= 0 && index < _billOfMaterialsItems.length) {
+      _billOfMaterialsItems.removeAt(index);
+      final settingsProvider = SettingsState();
+      if (settingsProvider.quotationItem == 1) {
+        recalculateCompanyQuotationItem();
+      }
+      notifyListeners();
+    }
+  }
+
+  void addOrEditStructureMaterial() {
+    if (structureItemsController.text.isEmpty ||
+        structureQtyController.text.isEmpty ||
+        structureBrandController.text.isEmpty) {
+      return;
+    }
+
+    final newItem = StructureMaterialItem(
+      items: structureItemsController.text,
+      qty: structureQtyController.text,
+      brand: structureBrandController.text,
+    );
+
+    if (editStructureMaterialsIndex != null &&
+        editStructureMaterialsIndex! >= 0 &&
+        editStructureMaterialsIndex! < _structureMaterialsItems.length) {
+      _structureMaterialsItems[editStructureMaterialsIndex!] = newItem;
+    } else {
+      _structureMaterialsItems.add(newItem);
+    }
+
+    _editStructureMaterialsIndex = null;
+    clearStructureFields();
+    notifyListeners();
+  }
+
+  void clearStructureFields() {
+    structureItemsController.clear();
+    structureQtyController.clear();
+    structureBrandController.clear();
+    _editStructureMaterialsIndex = null;
+    notifyListeners();
+  }
+
+  Future<void> saveStructureMaterials(
+    String quotationId,
+    BuildContext context,
+  ) async {
+    try {
+      final response = await _apiClient.post(
+        endPoint: ApiConfig.saveStructureMaterials,
+        data: {
+          "Quotation_Master_Id": quotationId,
+          "structure_materials": jsonEncode(
+            _structureMaterialsItems.map((e) => e.toJson()).toList(),
+          ),
+        },
+      );
+
+      if (response?.statusCode == 200) {
+        log('Structure materials saved successfully');
+      } else {
+        log('Failed to save structure materials');
+      }
+    } catch (e) {
+      log('Error saving structure materials: $e');
+    }
+  }
+
+  //
+
+  void clearAmcControllers() {}
+
+  void updateTaskType(int value, String taskTypeName) {
+    notifyListeners();
+  }
+
+  void updateAMCStatus(int value, String amcStatusName) {
+    notifyListeners();
+  }
+
+  void updateQuotationStatus(int value) {
+    _selectedQuotationStatus = value;
+    // _selectedQuotationStatusName = quotationStatusName;
+    if (value == 1) {
+      _selectedQuotationStatusName = "Pending";
+    } else if (value == 2) {
+      _selectedQuotationStatusName = "Approved";
+    } else if (value == 3) {
+      _selectedQuotationStatusName = "Rejected";
+    }
+    print(_selectedQuotationStatusName);
+    notifyListeners();
+  }
+
+  Future<void> getQuatationList(String customerId, BuildContext context) async {
+    _isQuotationListLoading = true;
+    notifyListeners();
+
+    try {
+      SharedPreferences preferences = await SharedPreferences.getInstance();
+      String userId = preferences.getString('userId') ?? "";
+
+      final response = await _apiClient.get(
+        endPoint: '${ApiConfig.getQuatationByCustomer}?Customer_Id=$customerId',
+      );
+
+      if (response.statusCode == 200) {
+        final data = response.data;
+
+        if (data != null) {
+          log(data.toString());
+
+          _quotationList = (data as List)
+              .map(
+                (item) =>
+                    QuatationListModel.fromMap(item as Map<String, dynamic>),
+              )
+              .toList();
+        }
+      } else {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('Server Error')));
+      }
+    } catch (e) {
+      print('Exception occurred: $e');
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('An error occurred')));
+    } finally {
+      _isQuotationListLoading = false;
+      // _isLoading = false; // Set loading to false once the request completes
+      notifyListeners(); // Notify listeners to rebuild with the final state
+    }
+  }
+
+  Future<void> getQuatationListByMasterId(
+    String masterId,
+    BuildContext context,
+  ) async {
+    try {
+      final response = await _apiClient.get(
+        endPoint: '${ApiConfig.getQuotationByMasterId}/$masterId',
+      );
+
+      if (response.statusCode == 200) {
+        final data = response.data;
+
+        if (data != null) {
+          log('API Response: ${data.toString()}');
+
+          try {
+            // Handle single object response
+            if (data is Map<String, dynamic>) {
+              _quotationListByMaster = [
+                ql.GetQuotationbyMasterIdmodel.fromJson(data),
+              ];
+            }
+            // Handle list response
+            else if (data is List) {
+              _quotationListByMaster = data
+                  .map((item) => ql.GetQuotationbyMasterIdmodel.fromJson(item))
+                  .toList();
+            }
+
+            log('Parsed Quotations: ${_quotationListByMaster.length}');
+          } catch (parseError) {
+            log('Data parsing error: $parseError');
+            // Don't show error to user, just log it
+          }
+        }
+      } else {
+        log('Server Error: ${response.statusCode}');
+        // Optional: Show error only for non-200 status codes
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Unable to load data. Please try again.'),
+            ),
+          );
+        }
+      }
+    } catch (e) {
+      log('Network error: $e');
+      if (context.mounted) {
+        String errorMessage = 'Connection error. Please check your internet.';
+        if (e is DioException && e.response?.data != null) {
+          final data = e.response?.data;
+          if (data is Map && data.containsKey('message')) {
+            errorMessage = data['message'];
+          }
+        }
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(errorMessage)));
+      }
+    }
+
+    // Notify listeners only once at the end
+    notifyListeners();
+  }
+
+  Future<dynamic> saveQuotation(
+    String quotationId,
+    String customerId,
+    BuildContext context,
+    bool isEdit,
+  ) async {
+    try {
+      GlobalLoader.showLoader(context);
+      SharedPreferences preferences = await SharedPreferences.getInstance();
+      String userId = preferences.getString('userId') ?? "";
+      String userName = preferences.getString('userName') ?? "";
+      // double totalAmount = getTotalAmount();
+
+      // Before API call: upload any pending files from quotation custom fields
+      final quotationWidgetState = customFieldQuotationKey.currentState;
+      if (quotationWidgetState != null) {
+        final pendingBytes = quotationWidgetState.getPendingFileBytes();
+        final pendingTypes = quotationWidgetState.getPendingFileContentTypes();
+        if (pendingBytes.isNotEmpty) {
+          for (final entry in pendingBytes.entries) {
+            final fieldId = entry.key;
+            final bytes = entry.value;
+            final contentType =
+                pendingTypes[fieldId] ?? 'application/octet-stream';
+            final uploadKey = await CloudflareUpload.uploadToCloudflare(
+              bytes,
+              contentType,
+              '$fieldId',
+              context,
+            );
+            if (uploadKey != null) {
+              final fullUrl = ApiConfig.imgBaseUrl + uploadKey;
+              quotationWidgetState.updateFieldValue(fieldId, fullUrl);
+            }
+          }
+        }
+      }
+      // print("Total Amount: Rs$totalAmount");
+      // double netTotal =
+      //     totalAmount - double.parse(qsubsidyAmountController.text.toString());
+      // print("Total Amount: Rs$netTotal");
+
+      final response = await _apiClient.post(
+        endPoint: ApiConfig.saveQuotationMaster,
+        data: {
+          "Quotation_Master_Id": quotationId,
+          "Customer_Id": customerId,
+          "Quotation_No": "",
+          "Branch_Id": _selectedBranchId ?? 0,
+          "PaymentTerms": 0,
+          "Payment_Term_Description": "",
+          "TotalAmount": double.tryParse(subtotalController.text) ?? 0,
+          "Subsidy_Amount":
+              double.tryParse(qsubsidyAmountController.text.toString()) ?? 0,
+          "Subsidyticked": _isSubsidyChecked ? 1 : 0,
+          "Discount_Amount":
+              double.tryParse(qDiscountController.text.toString()) ?? 0,
+          "NetTotal": double.tryParse(totalController.text) ?? 0,
+          "Product_Name": qproductnameController.text.toString(),
+          "Warranty": qwarrentyController.text.toString(),
+          "Terms_And_Conditions": qtermsConditionsController.text.toString(),
+          "Quotation_Status_Id": _selectedQuotationStatus ?? 1,
+          "Quotation_Status_Name": _selectedQuotationStatusName ?? "Pending",
+          "Created_By": userId,
+          "EntryDate": qEntryDateController.text,
+          "Description": quotationDescriptionController.text.toString(),
+          'items': _items.map((item) => item.toJson()).toList(),
+          'bill_of_materials': _billOfMaterialsItems
+              .map((item) => item.toJson())
+              .toList(),
+          'production_chart': _productionItems
+              .map((item) => item.toJson())
+              .toList(),
+          "advance_percentage": advanceController.text,
+          "onmaterialdelivery_percentage": deliveryController.text,
+          "onWork_completetion_percentage": workCompletionController.text,
+          "System_Price_Excluding_KSEB_Paperwork":
+              systemPriceController.text.isNotEmpty
+              ? systemPriceController.text
+              : "0",
+          "KSEB_Registration_Fees_KW": registrationFeeController.text.isNotEmpty
+              ? registrationFeeController.text
+              : "0",
+          "KSEB_Feasibility_Study_Fees":
+              feasibilityFeeController.text.isNotEmpty
+              ? feasibilityFeeController.text
+              : "0",
+          "Additional_Structure_Work":
+              additionalStructureController.text.isNotEmpty
+              ? additionalStructureController.text
+              : "0",
+          "TaxableAmount":
+              double.tryParse(gstTaxableAmountController.text) ?? 0.0,
+          "TotalGSTAmount":
+              double.tryParse(totalGstAmountController.text) ?? 0.0,
+          "TotalGSTPercent": double.tryParse(totalGstPerController.text) ?? 0.0,
+          "TotalAdCESS": double.tryParse(totalAdCESSController.text) ?? 0.0,
+          //
+          "QuotationTypeId": _selectedQuotationType,
+          "QuotationTypeName": quotationTypeController.text,
+          "CommercialItems": _commercialItems.map((e) => e.toJson()).toList(),
+          "CableStructure": cableStructureController.text,
+          "CableType": cableTypeController.text,
+          "CableShortCircuitTemp": cableShortCircuitTempController.text,
+          "CableStandard": cableStandardController.text,
+          "CableConductorClass": cableConductorClassController.text,
+          "CableMaterial": cableMaterialController.text,
+          "CableProtection": cableProtectionController.text,
+          "CableWarranty": cableWarrantyController.text,
+          "CableTensileStrength": cableTensileStrengthController.text,
+          "PlantCapacity": plantCapacityController.text,
+          "ModuleTechnologies": moduleTechnologiesController.text,
+          "MountingStructureTechnologies":
+              mountingStructureTechnologiesController.text,
+          "ProjectScheme": projectSchemeController.text,
+          "PowerEvacuation": powerEvacuationController.text,
+          "AreaApproximate": areaApproximateController.text,
+          "SolarPlantOutputConnection":
+              solarPlantOutputConnectionController.text,
+          "Scheme": schemeController.text,
+          "Validity": qvalidityController.text,
+          "TendorNumber": qtendorNumberController.text,
+          "Payment_Terms_Name": paymentTermsController.text,
+          "IncoTerms": incoTermsController.text,
+          "totalOther_Tax": totalAdCESSController.text,
+          "Total_CGST_Amount": totalCgstAmountController.text,
+          "Total_SGST_Amount": totalSgstAmountController.text,
+          "Total_IGST_Amount": "0",
+          "Shipping_Charges":
+              double.tryParse(shippingChargesController.text) ?? 0.0,
+          "ScopeOfWorkItems": scopeOfWorkItems.map((e) => e.toJson()).toList(),
+          "customFields": customFieldQuotationKey.currentState
+              ?.getFieldValuesAsJson(),
+          "Description_2": quotationDescription2Controller.text.toString(),
+          "Description_3": quotationDescription3Controller.text.toString(),
+          "Purchase_Total": _billTotalAmount.toStringAsFixed(2),
+          "Item_Id": _newItemId,
+          "Profit_Amount": profitController.text.toString(),
+          "Is_Profit_Percentage": isPercentage ? "1" : "0",
+          "Multiple_Item_Material": _multiItems.map((e) => e.toJson()).toList(),
+        },
+      );
+
+      if (response!.statusCode == 200) {
+        final data = response.data;
+        log('Success');
+        getQuatationList(customerId, context);
+        if (isEdit) {
+          getQuatationListByMasterId(quotationId, context);
+        }
+
+        GlobalLoader.stopLoader(context);
+        print(data);
+
+        // Save structure materials if any
+        if (_structureMaterialsItems.isNotEmpty) {
+          String masterId = '';
+          if (data is Map && data.containsKey('Quotation_Master_Id')) {
+            masterId = data['Quotation_Master_Id'].toString();
+          } else if (data is List &&
+              data.isNotEmpty &&
+              data[0] is Map &&
+              data[0].containsKey('Quotation_Master_Id')) {
+            masterId = data[0]['Quotation_Master_Id'].toString();
+          }
+
+          if (masterId.isNotEmpty && masterId != '0') {
+            await saveStructureMaterials(masterId, context);
+          }
+        }
+
+        return data;
+      } else {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('Server Error')));
+        GlobalLoader.stopLoader(context);
+      }
+    } catch (e) {
+      print('Exception occurred: $e');
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('An error occurred')));
+      GlobalLoader.stopLoader(context);
+      rethrow;
+    }
+  }
+
+  void clearTaskDetails() {}
+
+  void clearServiceDetails() {}
+
+  void setServiceEditDropDown(
+    int serviceTypeId,
+    String serviceTypeName,
+    int serviceStatusId,
+    String serviceStatusName,
+  ) {}
+
+  void setTaskEditDropDown(
+    int taskTypeId,
+    String taskTypeName,
+    int toUserId,
+    String toUserName,
+    int taskStatusId,
+    String taskStatusName,
+  ) {}
+
+  void clearQuotationDetails() {
+    qproductnameController.clear();
+    workCompletionController.clear();
+    advanceController.clear();
+    deliveryController.clear();
+    quotationStatusController.clear();
+    qsubsidyAmountController.text = '0';
+    _isSubsidyChecked = false;
+    qDiscountController.text = '0';
+    qtermsConditionsController.clear();
+    qwarrentyController.clear();
+    itemNameController.clear();
+    itemQuantityController.clear();
+    itemPriceController.clear();
+    itemGstController.clear();
+    itemGstPercentController.text = '18';
+    itemAdCessController.clear();
+    itemUnitController.clear();
+    itemHsnController.clear();
+    billmakeController.clear();
+    billquantityController.clear();
+    billdistributorController.clear();
+    billinvoiceController.clear();
+    billdescriptionController.clear();
+    systemPriceController.clear();
+    additionalStructureController.text = '200';
+    feasibilityFeeController.clear();
+    registrationFeeController.clear();
+    itemMrpController.clear();
+    itemTotalController.clear();
+    _totalAmount = 0;
+    subtotalController.clear();
+    totalController.clear();
+    _items = [];
+    _billOfMaterialsItems = [];
+    _productionItems = [];
+    _structureMaterialsItems = [];
+    structureItemsController.clear();
+    structureQtyController.clear();
+    structureBrandController.clear();
+    _selectedQuotationStatus = null;
+    _selectedQuotationStatusName = null;
+    gstTaxableAmountController.clear();
+    cgstTaxableAmountController.clear();
+    sgstTaxableAmountController.clear();
+    totalGstAmountController.clear();
+    totalCgstAmountController.clear();
+    totalSgstAmountController.clear();
+    totalGstPerController.clear();
+    totalCgstPerController.clear();
+    totalSgstPerController.clear();
+    totalAdCESSController.clear();
+    _selectedBranchId = null;
+    _selectedQuotationType = 0;
+    quotationTypeController.clear();
+    _commercialItems = [];
+    cableStructureController.clear();
+    cableTypeController.clear();
+    cableShortCircuitTempController.clear();
+    cableStandardController.clear();
+    cableConductorClassController.clear();
+    cableMaterialController.clear();
+    cableProtectionController.clear();
+    cableWarrantyController.clear();
+    cableTensileStrengthController.clear();
+    plantCapacityController.clear();
+    moduleTechnologiesController.clear();
+    mountingStructureTechnologiesController.clear();
+    projectSchemeController.clear();
+    powerEvacuationController.clear();
+    areaApproximateController.clear();
+    solarPlantOutputConnectionController.clear();
+    schemeController.clear();
+    qvalidityController.clear();
+    qtendorNumberController.clear();
+    paymentTermsController.clear();
+    incoTermsController.clear();
+    shippingChargesController.text = '0';
+    designAndEngineeringController.clear();
+    a3SScopeController.clear();
+    clientScopeController.clear();
+    _scopeOfWorkItems.clear();
+    _customFieldQuotation.clear();
+    customFieldQuotationKey.currentState?.resetForm();
+    quotationDescriptionController.clear();
+    quotationDescription2Controller.clear();
+    quotationDescription3Controller.clear();
+    qEntryDateController.clear();
+    _selectedBranchId = null;
+    billpriceController.clear();
+    billamountController.clear();
+    setSelectedItemName('');
+    _newItemId = 0;
+    billTotalAmount = 0.0;
+    _selectedProfitId = 0;
+    _selectedProfitName = '';
+    profitController.clear();
+    isPercentage = false;
+    clearMultiItems();
+    notifyListeners();
+  }
+
+  void updateItemsFromQuotationDetailsNew(
+    List<ql.QuotationDetail> quotationDetails,
+    List<ql.BillOfMaterial> billOfMaterials,
+    List<ProductionChartModel> productionChart,
+    List<ql.StructureMaterial> structureMaterials,
+  ) {
+    //items
+    _items = List.generate(
+      quotationDetails.length,
+      (index) => Item(
+        ItemName: '',
+        Hsn: '',
+        UnitPrice: 0,
+        Quantity: 0,
+        MRP: "",
+        GST: 0,
+        GSTPercent: 0,
+        AdCESS: 0,
+        Unit: '',
+        Amount: 0,
+      ),
+    );
+
+    print("Quotation Details Length: ${quotationDetails.length}");
+
+    for (int i = 0; i < quotationDetails.length; i++) {
+      // Update the item fields
+      items[i].ItemName = quotationDetails[i].itemName;
+      items[i].Quantity = quotationDetails[i].quantity;
+      items[i].UnitPrice = (quotationDetails[i].unitPrice).toDouble();
+      items[i].Amount = quotationDetails[i].amount.toDouble();
+      items[i].MRP = quotationDetails[i].MRP;
+      items[i].GST = quotationDetails[i].GST.toDouble();
+      items[i].GSTPercent = quotationDetails[i].GSTPercent.toDouble();
+      items[i].AdCESS = quotationDetails[i].AdCESS.toDouble();
+      items[i].Unit = quotationDetails[i].Unit;
+      items[i].Hsn = quotationDetails[i].hsn;
+    }
+
+    // Notify listeners about the change
+    notifyListeners();
+
+    // Final debug print to confirm the updates
+    print("Final Items List: ${items.map((e) => e.toJson()).toList()}");
+
+    //bill of materails
+    _billOfMaterialsItems = List.generate(
+      billOfMaterials.length,
+      (index) => BillOfMaterialItem(
+        id: billOfMaterials[index].billOfMaterialsId,
+        description: billOfMaterials[index].itemsAndDescription,
+        brand: billOfMaterials[index].make,
+        quantity: billOfMaterials[index].quantity.toString(),
+        uom: billOfMaterials[index].uom,
+        distributor: billOfMaterials[index].distributor,
+        comments: billOfMaterials[index].invoiceNo,
+        price: billOfMaterials[index].price,
+        amount: billOfMaterials[index].amount,
+        priceFrom: billOfMaterials[index].priceFrom,
+        priceTo: billOfMaterials[index].priceTo,
+      ),
+    );
+
+    // Notify listeners about the change
+    notifyListeners();
+
+    // Final debug print to confirm the updates
+    print(
+      "Final Bill List: ${billOfMaterialsItems.map((e) => e.toJson()).toList()}",
+    );
+
+    //structure materials
+    _structureMaterialsItems = List.generate(
+      structureMaterials.length,
+      (index) => StructureMaterialItem(items: '', qty: '0', brand: ''),
+    );
+
+    print("Structure Materials Length: ${structureMaterials.length}");
+
+    for (int i = 0; i < structureMaterials.length; i++) {
+      _structureMaterialsItems[i].items = structureMaterials[i].items;
+      _structureMaterialsItems[i].qty = structureMaterials[i].qty;
+      _structureMaterialsItems[i].brand = structureMaterials[i].brand;
+    }
+
+    notifyListeners();
+  }
+
+  Future<void> deleteQuotation(
+    String amcId,
+    String customerId,
+    BuildContext context,
+  ) async {
+    try {
+      _isDeleteLoading = true;
+      final response = await _apiClient.delete(
+        endPoint: '${ApiConfig.deleteQuotation}/$amcId',
+      );
+
+      if (response != null && response.statusCode == 200) {
+        log('AMC deleted successfully');
+        // _leadData.removeWhere((lead) => lead.toUserId == leadId);
+
+        getQuatationList(customerId, context);
+        notifyListeners();
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Failed to delete Quotation')),
+        );
+      }
+    } catch (e) {
+      print('Exception occurred: $e');
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('An error occurred')));
+    } finally {
+      _isDeleteLoading = false;
+    }
+  }
+
+  void addOrEditCommercialItem(BuildContext context) {
+    // Validate input fields
+    if (commercialDescriptionController.text.isEmpty) {
+      showDialog(
+        context: context,
+        builder: (BuildContext context) {
+          return AlertDialog(
+            title: Text(
+              'Cannot save',
+              style: TextStyle(
+                color: AppColors.appViolet,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+            content: const Text(
+              'Missing Details',
+              style: TextStyle(color: Colors.black87, fontSize: 16),
+            ),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(15),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () {
+                  Navigator.pop(context);
+                },
+                child: Text(
+                  'OK',
+                  style: TextStyle(
+                    color: AppColors.appViolet,
+                    fontWeight: FontWeight.bold,
+                    fontSize: 16,
+                  ),
+                ),
+              ),
+            ],
+          );
+        },
+      );
+      return;
+    }
+
+    // Create the new commercial item
+    final newItem = CommercialItemModel(
+      description: commercialDescriptionController.text,
+      dcCapacity: commercialDCCapacityController.text,
+      acCapacity: commercialACCapacityController.text,
+      unitPrice: commercialUnitPriceController.text,
+      total: commercialTotalController.text,
+    );
+
+    if (_editCommercialIndex != null &&
+        _editCommercialIndex! >= 0 &&
+        _editCommercialIndex! < _commercialItems.length) {
+      // Edit existing item
+      _commercialItems[_editCommercialIndex!] = newItem;
+    } else {
+      // Add new item
+      _commercialItems.add(newItem);
+    }
+
+    // Clear the text fields
+    _editCommercialIndex = null;
+    clearCommercialItemFields();
+    print(_commercialItems.map((e) => e.toJson()).toList());
+    commercialTotalCalculator();
+    notifyListeners(); // Trigger UI updates
+  }
+
+  void clearCommercialItemFields() {
+    commercialDescriptionController.clear();
+    commercialDCCapacityController.clear();
+    commercialACCapacityController.clear();
+    commercialUnitPriceController.clear();
+    commercialTotalController.clear();
+  }
+
+  void populateCommercialItemFieldsForEditing(int index) {
+    // Populate text fields with existing item's data for editing
+    if (index >= 0 && index < _commercialItems.length) {
+      final itemToEdit = _commercialItems[index];
+
+      commercialDescriptionController.text = itemToEdit.description ?? '';
+      commercialDCCapacityController.text = itemToEdit.dcCapacity ?? '';
+      commercialACCapacityController.text = itemToEdit.acCapacity ?? '';
+      commercialUnitPriceController.text = itemToEdit.unitPrice ?? '';
+      commercialTotalController.text = itemToEdit.total ?? '';
+
+      setEditCommercialItemIndex(index);
+      notifyListeners();
+    }
+  }
+
+  void deleteCommercialItem(int index) {
+    if (index >= 0 && index < _commercialItems.length) {
+      _commercialItems.removeAt(index);
+      notifyListeners();
+    }
+  }
+
+  void commercialTotalCalculator() {
+    double total = 0;
+    for (var item in _commercialItems) {
+      total += double.tryParse(item.total ?? '0') ?? 0;
+    }
+    totalController.text = total.toStringAsFixed(2);
+  }
+
+  void addOrEditScopeOfWorkItem(BuildContext context) {
+    // Validate input fields
+    if (designAndEngineeringController.text.isEmpty) {
+      showDialog(
+        context: context,
+        builder: (BuildContext context) {
+          return AlertDialog(
+            title: Text(
+              'Cannot save',
+              style: TextStyle(
+                color: AppColors.appViolet,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+            content: const Text(
+              'Missing Details',
+              style: TextStyle(color: Colors.black87, fontSize: 16),
+            ),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(15),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () {
+                  Navigator.pop(context);
+                },
+                child: Text(
+                  'OK',
+                  style: TextStyle(
+                    color: AppColors.appViolet,
+                    fontWeight: FontWeight.bold,
+                    fontSize: 16,
+                  ),
+                ),
+              ),
+            ],
+          );
+        },
+      );
+      return;
+    }
+
+    // Create the new commercial item
+    final newItem = ScopeOfWorkModel(
+      designAndEngineering: designAndEngineeringController.text,
+      a3SScope: a3SScopeController.text,
+      clientScope: clientScopeController.text,
+    );
+
+    if (_editScopeOfWorkIndex != null &&
+        _editScopeOfWorkIndex! >= 0 &&
+        _editScopeOfWorkIndex! < _scopeOfWorkItems.length) {
+      // Edit existing item
+      _scopeOfWorkItems[_editScopeOfWorkIndex!] = newItem;
+    } else {
+      // Add new item
+      _scopeOfWorkItems.add(newItem);
+    }
+
+    // Clear the text fields
+    _editScopeOfWorkIndex = null;
+    clearScopeOfWorkItemFields();
+    print(_scopeOfWorkItems.map((e) => e.toJson()).toList());
+    notifyListeners(); // Trigger UI updates
+  }
+
+  void clearScopeOfWorkItemFields() {
+    designAndEngineeringController.clear();
+    a3SScopeController.clear();
+    clientScopeController.clear();
+  }
+
+  void populateScopeOfWorkItemFieldsForEditing(int index) {
+    // Populate text fields with existing item's data for editing
+    if (index >= 0 && index < _scopeOfWorkItems.length) {
+      final itemToEdit = _scopeOfWorkItems[index];
+
+      designAndEngineeringController.text =
+          itemToEdit.designAndEngineering ?? '';
+      a3SScopeController.text = itemToEdit.a3SScope ?? '';
+      clientScopeController.text = itemToEdit.clientScope ?? '';
+
+      setEditScopeOfWorkItemIndex(index);
+      notifyListeners();
+    }
+  }
+
+  void deleteScopeOfWorkItem(int index) {
+    if (index >= 0 && index < _scopeOfWorkItems.length) {
+      _scopeOfWorkItems.removeAt(index);
+      notifyListeners();
+    }
+  }
+
+  void getQuotationTypes(BuildContext context) async {
+    try {
+      SharedPreferences preferences = await SharedPreferences.getInstance();
+      String userId = preferences.getString('userId') ?? "";
+
+      final response = await _apiClient.get(
+        endPoint: ApiConfig.getQuotationTypes,
+      );
+
+      if (response.statusCode == 200) {
+        final data = response.data;
+
+        if (data != null) {
+          final newData = data['data'] ?? [];
+          _quotationTypeData = (newData as List<dynamic>)
+              .map((item) => QuotationTypeModel.fromJson(item))
+              .toList();
+          notifyListeners();
+        }
+      } else {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('Server Error')));
+      }
+    } catch (e) {
+      print('Exception occurred: $e');
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('An error occurred')));
+    }
+  }
+
+  Future<Uint8List?> getQuotationMasterPdfBytes(String masterId) async {
+    try {
+      final response = await _apiClient.get(
+        endPoint:
+            '${ApiConfig.getQuotationMasterPdf}?quotation_master_id=$masterId',
+        returnBytes: true,
+      );
+
+      if (response.statusCode == 200 && response.data is List<int>) {
+        return Uint8List.fromList(response.data);
+      }
+      return null;
+    } catch (e) {
+      print('Exception occurred: $e');
+      return null;
+    }
+  }
+
+  Future<void> getQuotationMasterPdf(
+    String masterId,
+    BuildContext context,
+  ) async {
+    try {
+      final data = await getQuotationMasterPdfBytes(masterId);
+
+      if (data != null) {
+        if (kIsWeb) {
+          final blob = html.Blob([data], 'application/pdf');
+          final url = html.Url.createObjectUrlFromBlob(blob);
+          final anchor = html.AnchorElement(href: url)
+            ..setAttribute("download", "Quotation_$masterId.pdf")
+            ..click();
+
+          // Delay cleanup to ensure download starts
+          await Future.delayed(const Duration(seconds: 2));
+          html.Url.revokeObjectUrl(url);
+
+          if (context.mounted) {
+            ScaffoldMessenger.of(
+              context,
+            ).showSnackBar(const SnackBar(content: Text('Downloading PDF...')));
+          }
+        } else {
+          if (context.mounted) {
+            await Printing.layoutPdf(onLayout: (format) async => data);
+          }
+        }
+      } else {
+        if (context.mounted) {
+          ScaffoldMessenger.of(context)
+              .showSnackBar(const SnackBar(content: Text('Server Error')));
+        }
+      }
+    } catch (e) {
+      print('Exception occurred: $e');
+      if (context.mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('An error occurred')));
+      }
+    }
+  }
+
+  void setCustomerId(int customerIdValue) {
+    customerId = customerIdValue.toString();
+    notifyListeners();
+  }
+
+  void populateAllQuotationFields(
+    ql.GetQuotationbyMasterIdmodel quotation,
+    String customerIdValue,
+  ) {
+    log(
+      'Populating all quotation fields for quotationMasterId: ${quotation.quotationMasterId}',
+    );
+
+    customerId = customerIdValue;
+
+    // ---- BASIC DETAILS ----
+    qproductnameController.text = quotation.productName;
+    qEntryDateController.text = quotation.entryDate;
+    selectedBranchId = quotation.branchId;
+    advanceController.text = quotation.advancePercentage;
+    deliveryController.text = quotation.onDeliveryPercentage;
+    workCompletionController.text = quotation.workCompletionPercentage;
+    qsubsidyAmountController.text = quotation.subsidyAmount;
+    _isSubsidyChecked = quotation.subsidyticked == 1;
+    qDiscountController.text = quotation.discountAmount;
+    qwarrentyController.text = quotation.warranty;
+    qtermsConditionsController.text = quotation.termsAndConditions;
+    quotationDescriptionController.text = quotation.description;
+    quotationDescription2Controller.text = quotation.description2;
+    quotationDescription3Controller.text = quotation.description3;
+    _billTotalAmount = double.tryParse(quotation.purchaseTotal) ?? 0.0;
+    _newItemId = int.tryParse(quotation.itemId) ?? 0;
+    profitController.text = quotation.profit;
+    isPercentage = quotation.isProfitPercentage == "1";
+    _multiItems = quotation.multiItems;
+
+    // String nameOfItem = '';
+    // if (quotation.quotationTypeId == 1 && quotation.quotationDetails.isNotEmpty) {
+    //   nameOfItem = quotation.quotationDetails.first.itemName;
+    // } else if (quotation.quotationTypeId == 2 && quotation.commercialItems.isNotEmpty) {
+    //   nameOfItem = quotation.commercialItems.first.description ?? '';
+    // }
+
+    // if (nameOfItem.isNotEmpty) {
+    //   _selectedItemName = nameOfItem;
+    //   newItemNameController.text = nameOfItem;
+    // }
+
+    // if (_billTotalAmount > 0) {
+    //   final totalAmt = double.tryParse(quotation.totalAmount) ?? 0.0;
+    //   double targetProfitPercent = ((totalAmt - _billTotalAmount) / _billTotalAmount) * 100;
+    //   ProfitModel? bestMatch;
+    //   double minDiff = 999999.0;
+    //   for (var profit in _profitList) {
+    //     final match = RegExp(r'[\d.]+').firstMatch(profit.name);
+    //     if (match != null) {
+    //       double pVal = double.tryParse(match.group(0)!) ?? 0.0;
+    //       double diff = (pVal - targetProfitPercent).abs();
+    //       if (diff < minDiff && diff < 0.5) { // within 0.5% tolerance
+    //         minDiff = diff;
+    //         bestMatch = profit;
+    //       }
+    //     }
+    //   }
+    //   if (bestMatch != null) {
+    //     _selectedProfitId = bestMatch.id;
+    //     _selectedProfitName = bestMatch.name;
+    //   }
+    // }
+
+    // ---- STATUS ----
+    selectedQuotationStatus = quotation.quotationStatusId;
+    selectedQuotationStatusName = quotation.quotationStatusName;
+
+    // ---- FEES ----
+    registrationFeeController.text = quotation.ksebRegistrationFee.toString();
+    feasibilityFeeController.text = quotation.ksebFeasibilityFee.toString();
+    systemPriceController.text = quotation.ksebSystemPrice.toString();
+    additionalStructureController.text = quotation.additionalStructure
+        .toString();
+
+    // ---- TOTALS ----
+    subtotalController.text = quotation.totalAmount.toString();
+    totalController.text = quotation.netTotal.toString();
+
+    // ---- ITEMS ----
+    updateItemsFromQuotationDetailsNew(
+      quotation.quotationDetails,
+      quotation.billOfMaterials,
+      quotation.productionChart,
+      quotation.structureMaterials,
+    );
+
+    // ---- GST ----
+    final taxable = double.tryParse(quotation.taxableAmount) ?? 0;
+    final gst = double.tryParse(quotation.gstAmount) ?? 0;
+    final gstPer = double.tryParse(quotation.gstPer) ?? 0;
+
+    gstTaxableAmountController.text = taxable.toStringAsFixed(2);
+    cgstTaxableAmountController.text = (taxable / 2).toStringAsFixed(2);
+    sgstTaxableAmountController.text = (taxable / 2).toStringAsFixed(2);
+
+    totalGstAmountController.text = gst.toStringAsFixed(2);
+    totalCgstAmountController.text = (gst / 2).toStringAsFixed(2);
+    totalSgstAmountController.text = (gst / 2).toStringAsFixed(2);
+
+    totalGstPerController.text = gstPer.toStringAsFixed(2);
+    totalCgstPerController.text = (gstPer / 2).toStringAsFixed(2);
+    totalSgstPerController.text = (gstPer / 2).toStringAsFixed(2);
+
+    // ---- QUOTATION TYPE ----
+    quotationTypeController.text = quotation.quotationTypeName;
+    selectedQuotationType = quotation.quotationTypeId;
+
+    // ---- CABLE DETAILS ----
+    cableStructureController.text = quotation.cableStructure;
+    cableTypeController.text = quotation.cableType;
+    cableShortCircuitTempController.text = quotation.cableShortCircuitTemp;
+    cableStandardController.text = quotation.cableStandard;
+    cableConductorClassController.text = quotation.cableConductorClass;
+    cableMaterialController.text = quotation.cableMaterial;
+    cableProtectionController.text = quotation.cableProtection;
+    cableWarrantyController.text = quotation.cableWarranty;
+    cableTensileStrengthController.text = quotation.cableTensileStrength;
+
+    // ---- OTHER DETAILS ----
+    plantCapacityController.text = quotation.plantCapacity;
+    moduleTechnologiesController.text = quotation.moduleTechnologies;
+    mountingStructureTechnologiesController.text =
+        quotation.mountingStructureTechnologies;
+    projectSchemeController.text = quotation.projectScheme;
+    powerEvacuationController.text = quotation.powerEvacuation;
+    areaApproximateController.text = quotation.areaApproximate;
+    solarPlantOutputConnectionController.text =
+        quotation.solarPlantOutputConnection;
+    schemeController.text = quotation.scheme;
+    qvalidityController.text = quotation.validity;
+    qtendorNumberController.text = quotation.tendorNumber;
+    paymentTermsController.text = quotation.paymentTermsName;
+    incoTermsController.text = quotation.incoTerms;
+    shippingChargesController.text = quotation.shippingCharges;
+    totalAdCESSController.text = quotation.otherTax;
+    totalCgstAmountController.text = quotation.totalCgstAmount;
+    totalSgstAmountController.text = quotation.totalSgstAmount;
+
+    commercialItems = quotation.commercialItems;
+    scopeOfWorkItems = quotation.scopeOfWorkItems;
+
+    // ---- CUSTOM FIELDS ----
+    if (quotation.quotationCustomFields.isNotEmpty) {
+      populateCustomFieldsFromMaster(quotation.quotationCustomFields);
+    }
+
+    notifyListeners();
+  }
+
+  void populateCustomFieldsFromMaster(
+    List<Map<String, dynamic>> masterCustomFields,
+  ) {
+    log(
+      'Populating custom fields from master: ${masterCustomFields.length} items',
+    );
+
+    for (var masterField in masterCustomFields) {
+      final fieldId = int.tryParse(
+        masterField['custom_field_id']?.toString() ?? '',
+      );
+      final value = masterField['value']?.toString();
+
+      if (fieldId != null) {
+        // Update the model list so it's consistent
+        for (var i = 0; i < _customFieldQuotation.length; i++) {
+          if (_customFieldQuotation[i].customFieldId == fieldId) {
+            _customFieldQuotation[i].datavalue = value;
+            break;
+          }
+        }
+
+        // Update the widget state via its global key if it exists
+        customFieldQuotationKey.currentState?.updateFieldValue(fieldId, value);
+      }
+    }
+    notifyListeners();
+  }
+
+  List<ProfitModel> _profitList = [];
+  List<ProfitModel> get profitList => _profitList;
+
+  int? _selectedProfitId;
+  int? get selectedProfitId => _selectedProfitId;
+
+  String? _selectedProfitName;
+  String? get selectedProfitName => _selectedProfitName;
+
+  void setSelectedProfitId(int? id, {String? name}) {
+    _selectedProfitId = id;
+    if (name != null) _selectedProfitName = name;
+    final settingsProvider = SettingsState();
+    if (settingsProvider.quotationItem == 1) {
+      recalculateCompanyQuotationItem();
+    }
+    notifyListeners();
+  }
+
+  bool _isProfitLoading = false;
+  bool get isProfitLoading => _isProfitLoading;
+
+  Future<void> getProfitList(BuildContext context) async {
+    try {
+      _isProfitLoading = true;
+      notifyListeners();
+
+      final response = await _apiClient.get(endPoint: ApiConfig.getProfit);
+      if (response.statusCode == 200) {
+        final data = response.data;
+        if (data != null) {
+          List<dynamic> items = [];
+          if (data is List) {
+            items = data;
+          } else if (data is Map) {
+            if (data['data'] != null && data['data'] is List) {
+              items = data['data'];
+            } else {
+              // Try to find any list in the response map
+              for (var v in data.values) {
+                if (v is List) {
+                  items = v;
+                  break;
+                }
+              }
+            }
+          }
+
+          if (items.isEmpty) {
+            _profitList = [ProfitModel(id: -1, name: "Empty List from API")];
+          } else {
+            List<ProfitModel> temp = [];
+            for (int i = 0; i < items.length; i++) {
+              var item = items[i];
+              if (item is Map<String, dynamic> || item is Map) {
+                var map = item is Map<String, dynamic>
+                    ? item
+                    : Map<String, dynamic>.from(item);
+                var model = ProfitModel.fromJson(map);
+                if (model.id == 0) {
+                  temp.add(
+                    ProfitModel(
+                      id: i + 1,
+                      name: model.name.isEmpty ? 'Item ${i + 1}' : model.name,
+                    ),
+                  );
+                } else {
+                  temp.add(model);
+                }
+              } else {
+                temp.add(ProfitModel(id: i + 1, name: item.toString()));
+              }
+            }
+            _profitList = temp;
+          }
+        } else {
+          _profitList = [ProfitModel(id: -1, name: "API returned null data")];
+        }
+      } else {
+        _profitList = [
+          ProfitModel(id: -1, name: "API Error ${response.statusCode}"),
+        ];
+      }
+    } catch (e) {
+      print('Exception in getProfitList: $e');
+      _profitList = [ProfitModel(id: -1, name: "API Exception")];
+    } finally {
+      _isProfitLoading = false;
+      notifyListeners();
+    }
+  }
+}
+
+class ProfitModel {
+  final int id;
+  final String name;
+
+  ProfitModel({required this.id, required this.name});
+
+  factory ProfitModel.fromJson(Map<String, dynamic> json) {
+    return ProfitModel(
+      id:
+          int.tryParse(
+            json['id']?.toString() ??
+                json['Id']?.toString() ??
+                json['profitId']?.toString() ??
+                json['ProfitId']?.toString() ??
+                json['profit_id']?.toString() ??
+                json['Profit_Id']?.toString() ??
+                '0',
+          ) ??
+          0,
+      name:
+          json['name']?.toString() ??
+          json['Name']?.toString() ??
+          json['profitName']?.toString() ??
+          json['ProfitName']?.toString() ??
+          json['profit_name']?.toString() ??
+          json['Profit_Name']?.toString() ??
+          '',
+    );
+  }
+}

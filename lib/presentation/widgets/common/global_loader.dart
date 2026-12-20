@@ -1,0 +1,102 @@
+import 'dart:ui';
+import 'package:flutter/material.dart';
+import 'package:google_fonts/google_fonts.dart';
+import 'package:xeno_crm_flutter/constants/app_colors.dart';
+
+class GlobalLoader {
+  static int _loaderCount = 0;
+  static BuildContext? _currentLoaderContext;
+
+  static Future<void> showLoader(BuildContext context,
+      {String? message}) async {
+    _loaderCount++;
+    if (_loaderCount > 1) return;
+
+    showDialog(
+      barrierDismissible: false,
+      barrierColor: AppColors.ink.withValues(alpha: 0.1),
+      context: context,
+      useRootNavigator: true,
+      builder: (ctx) {
+        _currentLoaderContext = ctx;
+        return PopScope(
+          canPop: false,
+          child: BackdropFilter(
+            filter: ImageFilter.blur(sigmaX: 5.0, sigmaY: 5.0),
+            child: Center(
+              child: Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 32, vertical: 20),
+                decoration: BoxDecoration(
+                  color: AppColors.surfaceLight.withValues(alpha: 0.9),
+                  borderRadius: BorderRadius.circular(20),
+                  boxShadow: [
+                    BoxShadow(
+                      color: AppColors.ink.withValues(alpha: 0.1),
+                      blurRadius: 15,
+                      spreadRadius: 2,
+                    ),
+                  ],
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2.5,
+                        valueColor: AlwaysStoppedAnimation<Color>(
+                            AppColors.bluebutton),
+                      ),
+                    ),
+                    if (message != null && message.isNotEmpty) ...[
+                      const SizedBox(width: 20),
+                      Text(
+                        message,
+                        style: GoogleFonts.plusJakartaSans(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w600,
+                          decoration: TextDecoration.none,
+                          color: AppColors.ink,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  static void stopLoader(BuildContext context) {
+    if (_loaderCount <= 0) {
+      _loaderCount = 0;
+      return;
+    }
+    _loaderCount--;
+
+    if (_loaderCount == 0) {
+      _dismiss();
+    }
+  }
+
+  static void forceStopAll(BuildContext context) {
+    _loaderCount = 0;
+    _dismiss();
+  }
+
+  static void _dismiss() {
+    try {
+      if (_currentLoaderContext != null && _currentLoaderContext!.mounted) {
+        Navigator.of(_currentLoaderContext!).pop();
+      }
+      _currentLoaderContext = null;
+    } catch (e) {
+      debugPrint("Error stopping loader: $e");
+    }
+  }
+}

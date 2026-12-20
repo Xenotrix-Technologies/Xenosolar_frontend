@@ -1,0 +1,704 @@
+
+import 'package:flutter/material.dart';
+import 'package:google_fonts/google_fonts.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:xeno_crm_flutter/constants/app_colors.dart';
+import 'package:xeno_crm_flutter/constants/app_styles.dart';
+import 'package:xeno_crm_flutter/domain/core/entities/menu_permission.dart';
+import 'package:xeno_crm_flutter/infrastructure/settings/models/dummy_models.dart';
+import 'package:xeno_crm_flutter/application/settings/settings_form_bloc.dart';
+import 'package:xeno_crm_flutter/presentation/widgets/home/custom_outlined_icon_button_widget.dart';
+
+class PermissionHandlingPage extends StatefulWidget {
+  final String userName;
+  final String userId;
+
+  const PermissionHandlingPage({
+    super.key,
+    required this.userName,
+    required this.userId,
+  });
+
+  @override
+  State<PermissionHandlingPage> createState() => _PermissionHandlingPageState();
+}
+
+class _PermissionHandlingPageState extends State<PermissionHandlingPage> {
+  final TextEditingController _searchController = TextEditingController();
+  String _searchQuery = '';
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final settingsProvider = context.watch<SettingsFormBloc>();
+
+    // Filter menus based on search query
+    final filteredMenus = settingsProvider.getMenu.where((item) {
+      return item.menuName.toLowerCase().contains(_searchQuery.toLowerCase());
+    }).toList();
+
+    void updatePermission(int menuId, String permissionType, bool value) {
+      settingsProvider.updateMenuPermission(
+          menuId, permissionType, value ? 1 : 0);
+    }
+
+    final bool isWeb = AppStyles.isWebScreen(context);
+
+    return Scaffold(
+      backgroundColor: AppColors.surfaceLight,
+      appBar: AppBar(
+        elevation: 0,
+        backgroundColor: AppColors.surfaceLight,
+        leading: IconButton(
+          icon: const Icon(Icons.arrow_back_ios_new_rounded,
+              color: AppColors.navy, size: 20),
+          onPressed: () => Navigator.of(context).pop(),
+        ),
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              'Permissions',
+              style: GoogleFonts.plusJakartaSans(
+                fontSize: 18,
+                fontWeight: FontWeight.bold,
+                color: AppColors.textBlack,
+              ),
+            ),
+            Text(
+              'User: ${widget.userName}',
+              style: GoogleFonts.plusJakartaSans(
+                color: AppColors.textGrey2,
+                fontSize: 13,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          if (isWeb) ...[
+            Container(
+              width: 250,
+              height: 36,
+              margin: const EdgeInsets.symmetric(vertical: 10),
+              decoration: BoxDecoration(
+                color: AppColors.surfaceLight,
+                borderRadius: BorderRadius.circular(4),
+              ),
+              child: TextField(
+                controller: _searchController,
+                onChanged: (value) {
+                  setState(() {
+                    _searchQuery = value;
+                  });
+                },
+                style: GoogleFonts.plusJakartaSans(fontSize: 13),
+                decoration: InputDecoration(
+                  hintText: 'Search menus...',
+                  prefixIcon: const Icon(Icons.search_rounded,
+                      size: 18, color: AppColors.navy),
+                  border: InputBorder.none,
+                  isDense: true,
+                  contentPadding: const EdgeInsets.symmetric(vertical: 10),
+                  hintStyle: GoogleFonts.plusJakartaSans(
+                    color: AppColors.greyMid,
+                    fontSize: 13,
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(width: 16),
+            Padding(
+              padding: const EdgeInsets.only(right: 16.0),
+              child: Row(
+                children: [
+                  SizedBox(
+                    height: 32,
+                    child: CustomOutlinedSvgButton(
+                      showIcon: false,
+                      onPressed: () => Navigator.pop(context),
+                      svgPath: 'assets/images/Print.svg',
+                      padding: const EdgeInsets.symmetric(horizontal: 14),
+                      textStyle: GoogleFonts.plusJakartaSans(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.navy,
+                      ),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                      label: 'Cancel',
+                      breakpoint: 860,
+                      foregroundColor: AppColors.navy,
+                      backgroundColor: AppColors.surfaceLight,
+                      borderSide: const BorderSide(color: AppColors.surfaceSubtle),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  SizedBox(
+                    height: 32,
+                    child: CustomOutlinedSvgButton(
+                      showIcon: false,
+                      onPressed: () {
+                        final List<UserMenuSelection> permissions =
+                            settingsProvider.getMenu
+                                .map((item) => UserMenuSelection(
+                                      menuId: item.menuId,
+                                      isView: item.isView,
+                                      isSave: item.isSave,
+                                      isEdit: item.isEdit,
+                                      isDelete: item.isDelete,
+                                    ))
+                                .toList();
+
+                        settingsProvider.saveMenuPermission(
+                          context: context,
+                          userId: int.parse(widget.userId),
+                          menuPermissions: permissions,
+                        );
+                      },
+                      padding: const EdgeInsets.symmetric(horizontal: 14),
+                      textStyle: GoogleFonts.plusJakartaSans(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.surfaceLight,
+                      ),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                      svgPath: 'assets/images/Print.svg',
+                      label: 'Save Changes',
+                      breakpoint: 860,
+                      foregroundColor: AppColors.surfaceLight,
+                      backgroundColor: AppColors.primaryBlue,
+                      borderSide: BorderSide(color: AppColors.primaryBlue),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ],
+      ),
+      body: Column(
+        children: [
+          // On mobile, show the search box at the top of the body
+          if (!isWeb)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+              child: Container(
+                decoration: BoxDecoration(
+                  color: AppColors.surfaceLight,
+                                borderRadius: BorderRadius.circular(4),
+                                border: Border.all(color: AppColors.surfaceSubtle, width: 1.0),
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: AppColors.ink.withValues(alpha: 0.02),
+                                    blurRadius: 4,
+                                    offset: const Offset(0, 2),
+                                  ),
+                                ],
+                ),
+                child: TextField(
+                  controller: _searchController,
+                  onChanged: (value) {
+                    setState(() {
+                      _searchQuery = value;
+                    });
+                  },
+                  style: GoogleFonts.plusJakartaSans(fontSize: 14),
+                  decoration: InputDecoration(
+                    hintText: 'Search menus...',
+                    prefixIcon: const Icon(Icons.search_rounded,
+                        color: AppColors.greyMid, size: 20),
+                    border: InputBorder.none,
+                    isDense: true,
+                    contentPadding: const EdgeInsets.symmetric(vertical: 12),
+                    hintStyle: GoogleFonts.plusJakartaSans(
+                      color: AppColors.greyMid,
+                      fontSize: 14,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+
+          Expanded(
+            child: Padding(
+              padding: EdgeInsets.symmetric(
+                horizontal: isWeb ? 24.0 : 16.0,
+                vertical: isWeb ? 24.0 : 8.0,
+              ),
+              child: Builder(builder: (context) {
+                final mappedMenus = filteredMenus
+                    .map((m) => MenuPermission(
+                          menuId: m.menuId,
+                          menuName: m.menuName,
+                          isView: m.isView,
+                          isSave: m.isSave,
+                          isEdit: m.isEdit,
+                          isDelete: m.isDelete,
+                        ))
+                    .toList();
+                return isWeb
+                    ? _buildWebTable(context, mappedMenus, updatePermission)
+                    : _buildMobileCards(context, mappedMenus, updatePermission);
+              }),
+            ),
+          ),
+        ],
+      ),
+      bottomNavigationBar: isWeb
+          ? null
+          : Container(
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: AppColors.surfaceLight,
+                boxShadow: [
+                  BoxShadow(
+                    color: AppColors.ink.withValues(alpha: 0.04),
+                    blurRadius: 10,
+                    offset: const Offset(0, -4),
+                  ),
+                ],
+                border: const Border(
+                  top: BorderSide(color: AppColors.surfaceLight),
+                ),
+              ),
+              child: SafeArea(
+                child: SizedBox(
+                  height: 48,
+                  width: double.infinity,
+                  child: ElevatedButton(
+                    onPressed: () {
+                      final List<UserMenuSelection> permissions =
+                          settingsProvider.getMenu
+                              .map((item) => UserMenuSelection(
+                                    menuId: item.menuId,
+                                    isView: item.isView,
+                                    isSave: item.isSave,
+                                    isEdit: item.isEdit,
+                                    isDelete: item.isDelete,
+                                  ))
+                              .toList();
+
+                      settingsProvider.saveMenuPermission(
+                        context: context,
+                        userId: int.parse(widget.userId),
+                        menuPermissions: permissions,
+                      );
+                    },
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: AppColors.primaryBlue,
+                      elevation: 0,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                    ),
+                    child: Text(
+                      'Save Changes',
+                      style: GoogleFonts.plusJakartaSans(
+                        color: AppColors.surfaceLight,
+                        fontWeight: FontWeight.bold,
+                        fontSize: 15,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+    );
+  }
+
+  Widget _buildWebTable(
+      BuildContext context,
+      List<MenuPermission> menus,
+      Function(int, String, bool) updatePermission) {
+    if (menus.isEmpty) return const SizedBox();
+
+    int half = (menus.length / 2).ceil();
+    final firstHalf = menus.sublist(0, half);
+    final secondHalf = menus.sublist(half);
+
+    return Container(
+      decoration: BoxDecoration(
+        color: AppColors.surfaceLight,
+        borderRadius: BorderRadius.circular(4),
+        border: Border.all(color: AppColors.surfaceSubtle, width: 1.0),
+        boxShadow: [
+          BoxShadow(
+            color: AppColors.ink.withValues(alpha: 0.02),
+            blurRadius: 16,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          // Header Title Panel
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 16),
+            decoration: const BoxDecoration(
+              color: AppColors.surfaceLight,
+              border: Border(
+                bottom: BorderSide(color: AppColors.silver),
+              ),
+            ),
+            child: Text(
+              'Menu Permissions: Master Control Panel',
+              style: GoogleFonts.plusJakartaSans(
+                fontSize: 15,
+                fontWeight: FontWeight.bold,
+                color: AppColors.navy,
+              ),
+            ),
+          ),
+
+          Expanded(
+            child: SingleChildScrollView(
+              child: IntrinsicHeight(
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    // First Column
+                    Expanded(
+                      child: _buildPermissionColumn(
+                          context, firstHalf, updatePermission,
+                          startIndex: 1),
+                    ),
+                    // Subtle Divider
+                    Container(
+                      width: 1,
+                      color: AppColors.silver,
+                    ),
+                    // Second Column
+                    Expanded(
+                      child: _buildPermissionColumn(
+                          context, secondHalf, updatePermission,
+                          startIndex: half + 1),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildPermissionColumn(
+      BuildContext context,
+      List<MenuPermission> menus,
+      Function(int, String, bool) updatePermission,
+      {required int startIndex}) {
+    final settingsProvider = context.watch<SettingsFormBloc>();
+
+    return Column(
+      children: [
+        // Column Header
+        Container(
+          padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 16),
+          decoration: const BoxDecoration(
+            color: AppColors.surfaceLight,
+            border: Border(bottom: BorderSide(color: AppColors.silver)),
+          ),
+          child: Row(
+            children: [
+              SizedBox(
+                width: 40,
+                child: Text('No.', style: _headerStyle),
+              ),
+              SizedBox(
+                width: 70,
+                child: Text('Menu ID', style: _headerStyle),
+              ),
+              Expanded(
+                child: Text('Menu Name', style: _headerStyle),
+              ),
+              ...['View', 'Save', 'Edit', 'Delete'].map((label) => SizedBox(
+                    width: 60,
+                    child: Center(child: Text(label, style: _headerStyle)),
+                  )),
+            ],
+          ),
+        ),
+        // Column rows
+        ...List.generate(menus.length, (index) {
+          final item = menus[index];
+          return Container(
+            padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 16),
+            decoration: BoxDecoration(
+              color: index.isEven ? AppColors.surfaceLight : AppColors.surfaceLight,
+              border:
+                  const Border(bottom: BorderSide(color: AppColors.surfaceLight)),
+            ),
+            child: Row(
+              children: [
+                SizedBox(
+                  width: 40,
+                  child: Text(
+                    '${startIndex + index}',
+                    style: _rowStyle,
+                  ),
+                ),
+                SizedBox(
+                  width: 70,
+                  child: Text(
+                    '${item.menuId}',
+                    style: _rowStyle.copyWith(
+                        fontWeight: FontWeight.bold,
+                        color: AppColors.primaryBlue),
+                  ),
+                ),
+                Expanded(
+                  child: Text(
+                    item.menuName,
+                    style: _rowStyle,
+                  ),
+                ),
+                _buildCheckboxCell(
+                  settingsProvider.showView[item.menuId] == 1,
+                  item.isView == 1,
+                  (value) =>
+                      updatePermission(item.menuId, 'isView', value ?? false),
+                ),
+                _buildCheckboxCell(
+                  settingsProvider.showSave[item.menuId] == 1,
+                  item.isSave == 1,
+                  (value) =>
+                      updatePermission(item.menuId, 'isSave', value ?? false),
+                ),
+                _buildCheckboxCell(
+                  settingsProvider.showEdit[item.menuId] == 1,
+                  item.isEdit == 1,
+                  (value) =>
+                      updatePermission(item.menuId, 'isEdit', value ?? false),
+                ),
+                _buildCheckboxCell(
+                  settingsProvider.showDelete[item.menuId] == 1,
+                  item.isDelete == 1,
+                  (value) =>
+                      updatePermission(item.menuId, 'isDelete', value ?? false),
+                ),
+              ],
+            ),
+          );
+        }),
+      ],
+    );
+  }
+
+  TextStyle get _headerStyle => GoogleFonts.plusJakartaSans(
+        fontSize: 13,
+        fontWeight: FontWeight.w600,
+        color: AppColors.navy,
+      );
+
+  TextStyle get _rowStyle => GoogleFonts.plusJakartaSans(
+        fontSize: 13,
+        fontWeight: FontWeight.w500,
+        color: AppColors.navy,
+      );
+
+  Widget _buildCheckboxCell(
+      bool shouldShow, bool value, ValueChanged<bool?> onChanged) {
+    if (!shouldShow) return const SizedBox(width: 60);
+    return SizedBox(
+      width: 60,
+      child: Center(
+        child: SizedBox(
+          width: 20,
+          height: 20,
+          child: Checkbox(
+            visualDensity: VisualDensity.compact,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(4),
+            ),
+            activeColor: AppColors.primaryBlue,
+            side: const BorderSide(color: AppColors.surfaceSubtle, width: 1.5),
+            value: value,
+            onChanged: onChanged,
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildMobileCards(
+      BuildContext context,
+      List<MenuPermission> menus,
+      Function(int, String, bool) updatePermission) {
+    final settingsProvider = context.watch<SettingsFormBloc>();
+
+    return ListView.builder(
+      itemCount: menus.length,
+      padding: const EdgeInsets.only(bottom: 16),
+      itemBuilder: (context, index) {
+        final item = menus[index];
+        return Container(
+          margin: const EdgeInsets.only(bottom: 16),
+          decoration: BoxDecoration(
+            color: AppColors.surfaceLight,
+            borderRadius: BorderRadius.circular(4),
+            border: Border.all(color: AppColors.surfaceSubtle, width: 1.0),
+            boxShadow: [
+              BoxShadow(
+                color: AppColors.ink.withValues(alpha: 0.015),
+                blurRadius: 10,
+                offset: const Offset(0, 4),
+              ),
+            ],
+          ),
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Container(
+                      width: 28,
+                      height: 28,
+                      decoration: const BoxDecoration(
+                        color: AppColors.surfaceLight,
+                        shape: BoxShape.circle,
+                      ),
+                      alignment: Alignment.center,
+                      child: Text(
+                        '${index + 1}',
+                        style: GoogleFonts.plusJakartaSans(
+                          color: AppColors.primaryBlue,
+                          fontWeight: FontWeight.bold,
+                          fontSize: 12,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 8, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: AppColors.surfaceLight,
+                        borderRadius: BorderRadius.circular(4),
+                        border: Border.all(color: AppColors.silver),
+                      ),
+                      child: Text(
+                        'ID: ${item.menuId}',
+                        style: GoogleFonts.plusJakartaSans(
+                          color: AppColors.error,
+                          fontWeight: FontWeight.w700,
+                          fontSize: 10,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Text(
+                        item.menuName,
+                        style: GoogleFonts.plusJakartaSans(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.textBlack,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 12.0),
+                  child: Divider(color: AppColors.surfaceLight, height: 1),
+                ),
+                Wrap(
+                  spacing: 12,
+                  runSpacing: 12,
+                  children: [
+                    if (settingsProvider.showView[item.menuId] == 1)
+                      _buildMobileCheckbox(
+                          'View',
+                          item.isView == 1,
+                          (v) => updatePermission(
+                              item.menuId, 'isView', v ?? false)),
+                    if (settingsProvider.showSave[item.menuId] == 1)
+                      _buildMobileCheckbox(
+                          'Save',
+                          item.isSave == 1,
+                          (v) => updatePermission(
+                              item.menuId, 'isSave', v ?? false)),
+                    if (settingsProvider.showEdit[item.menuId] == 1)
+                      _buildMobileCheckbox(
+                          'Edit',
+                          item.isEdit == 1,
+                          (v) => updatePermission(
+                              item.menuId, 'isEdit', v ?? false)),
+                    if (settingsProvider.showDelete[item.menuId] == 1)
+                      _buildMobileCheckbox(
+                          'Delete',
+                          item.isDelete == 1,
+                          (v) => updatePermission(
+                              item.menuId, 'isDelete', v ?? false)),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildMobileCheckbox(
+      String label, bool value, ValueChanged<bool?> onChanged) {
+    return InkWell(
+      onTap: () => onChanged(!value),
+      borderRadius: BorderRadius.circular(4),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        decoration: BoxDecoration(
+          color: value ? AppColors.surfaceLight : AppColors.surfaceLight,
+          borderRadius: BorderRadius.circular(4),
+          border: Border.all(
+            color: value ? AppColors.surfaceSubtle : AppColors.silver,
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SizedBox(
+              width: 18,
+              height: 18,
+              child: Checkbox(
+                visualDensity: VisualDensity.compact,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(4),
+                ),
+                activeColor: AppColors.primaryBlue,
+                side: const BorderSide(color: AppColors.greyMid, width: 1.5),
+                value: value,
+                onChanged: onChanged,
+              ),
+            ),
+            const SizedBox(width: 8),
+            Text(
+              label,
+              style: GoogleFonts.plusJakartaSans(
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                color: value ? AppColors.primaryBlue : AppColors.navy,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
